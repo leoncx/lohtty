@@ -25,8 +25,6 @@ const CAPTION_BUTTON_WIDTH: f32 = 46.0;
 const TOOL_BUTTON_WIDTH: f32 = 36.0;
 const USAGE_BUTTON_WIDTH: f32 = 30.0;
 const NEW_TAB_WIDTH: f32 = 36.0;
-/// Widest the tasks chip gets (its text is cut beyond).
-const TASK_CHIP_MAX_WIDTH: f32 = 240.0;
 /// Empty space kept right of the tabs, to drag the window by (custom title bar).
 const DRAG_GAP: f32 = 32.0;
 /// Room left for the macOS traffic lights at the start of the tab bar.
@@ -358,7 +356,7 @@ impl Workspace {
             } + self.tool_buttons() as f32 * TOOL_BUTTON_WIDTH
                 + self.usage.entries().len() as f32 * USAGE_BUTTON_WIDTH
                 + if self.tasks.is_some() {
-                    TASK_CHIP_MAX_WIDTH
+                    TOOL_BUTTON_WIDTH
                 } else {
                     0.0
                 }
@@ -434,7 +432,7 @@ impl Workspace {
                         .child(self.drag_area(div().flex_1(), cx))
                     }),
             )
-            .children(self.render_task_chip(window, cx))
+            .children(self.render_task_button(window, cx))
             .child(self.render_usage(cx))
             .child(self.inert_while_settings(self.render_split_buttons(cx)))
             .child(self.render_settings_button(window, cx))
@@ -550,18 +548,17 @@ impl Workspace {
         )
     }
 
-    /// The tasks chip: the started task and its timer, else the pane's
-    /// project (or all tasks) and how many are pending. The tooltip lists
-    /// the most urgent; a click opens quick add.
-    fn render_task_chip(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The tasks button: an icon, green while a task is started, with a
+    /// red dot when tasks are overdue and a small dot for the sync state.
+    /// The tooltip has the details (started task, counts, most urgent
+    /// tasks, sync); a click opens the task list.
+    fn render_task_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snapshot = self.tasks.as_deref()?;
         let t = &self.theme;
         let hover = to_rgba(mix(t.background, t.foreground, 0.12));
-        let fg = to_rgba(mix(t.foreground, t.background, 0.1));
-        let muted = to_rgba(mix(t.foreground, t.background, 0.45));
+        let color = to_rgba(mix(t.foreground, t.background, 0.25));
         let now = lohtty_tasks::chrono::Utc::now();
-        let project = self.pane_project.as_deref();
-        let scope = crate::tasks::scope(snapshot, project, now);
+        let scope = crate::tasks::scope(snapshot, self.pane_project.as_deref(), now);
         let active = self.active_task();
         let keys = |action: &dyn gpui::Action| {
             self.tabs
@@ -583,90 +580,51 @@ impl Workspace {
         let sync = crate::tasks::sync_text(&self.sync_state, snapshot.unsynced, now);
         let tooltip = crate::tasks::TasksTooltip::build(&scope, active, sync, hint.into(), t);
         // Green: synced; yellow: changes to send; blue: syncing; red: failed.
-        let sync_dot = match &self.sync_state {
+        let sync_color = match &self.sync_state {
             SyncState::Off => None,
             SyncState::Syncing => Some(t.ansi[4]),
             SyncState::Failed { .. } => Some(t.ansi[1]),
             SyncState::Synced(_) if snapshot.unsynced > 0 => Some(t.ansi[3]),
             SyncState::Synced(_) => Some(t.ansi[2]),
-        }
-        .map(|color| {
+        };
+        let dot = |color: lohtty_theme::Rgb| {
             div()
-                .flex_none()
+                .absolute()
                 .size(px(6.0))
                 .rounded_full()
                 .bg(to_rgba(color))
-        });
-
-        let content = match active {
-            Some(task) => div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(to_rgba(t.ansi[2]))
-                        .child("\u{25B6}"),
-                )
-                .child(
-                    div().flex_none().text_color(muted).child(
-                        task.start
-                            .map(|s| crate::tasks::elapsed(s, now))
-                            .unwrap_or_default(),
-                    ),
-                )
-                .child(div().min_w_0().truncate().child(task.description.clone())),
-            None => div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .min_w_0()
-                .child(div().flex_none().text_color(muted).child("\u{2713}"))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(project.unwrap_or("Tasks").to_owned()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(muted)
-                        .child(scope.tasks.len().to_string()),
-                ),
         };
-        let overdue = (scope.overdue > 0).then(|| {
-            div()
-                .flex_none()
-                .px_1()
-                .rounded_sm()
-                .text_xs()
-                .bg(to_rgba(t.ansi[1]))
-                .text_color(to_rgba(t.background))
-                .child(scope.overdue.to_string())
-        });
+        // The Windows icon fonts have a checklist (E9D5); elsewhere a ballot
+        // box with a check.
+        let (glyph, font, size) = if cfg!(windows) {
+            ("\u{E9D5}", Some(caption_icon_font(window)), px(14.0))
+        } else {
+            ("\u{2611}", None, px(15.0))
+        };
         Some(
             div()
-                .id("tasks-chip")
+                .id("tasks-button")
+                .relative()
                 .flex()
-                .flex_row()
-                .flex_shrink()
-                .min_w_0()
-                .max_w(px(TASK_CHIP_MAX_WIDTH))
+                .flex_none()
                 .items_center()
-                .gap_1()
-                .px_2()
+                .justify_center()
+                .w(px(TOOL_BUTTON_WIDTH))
                 .h_full()
-                .text_color(fg)
+                .text_size(size)
+                .when_some(font, |el, font| el.font_family(font))
+                .text_color(if active.is_some() {
+                    to_rgba(t.ansi[2])
+                } else {
+                    color
+                })
                 .hover(|s| s.bg(hover))
                 .tooltip(tooltip)
-                .child(content)
-                .children(overdue)
-                .children(sync_dot)
+                .child(glyph)
+                .when(scope.overdue > 0, |el| {
+                    el.child(dot(t.ansi[1]).top(px(8.0)).right(px(8.0)))
+                })
+                .children(sync_color.map(|c| dot(c).bottom(px(8.0)).right(px(8.0))))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_task_panel(&ToggleTaskPanel, window, cx)
                 }))

@@ -14,8 +14,9 @@ version and changelog section, and uses that section as the release notes.
 ### Added
 
 - Tasks, in Taskwarrior's format and without Taskwarrior installed (it
-  shares Taskwarrior 3's database when there is one): the started task or the
-  pane's project on the title bar, and quick add (Ctrl+Shift+A, macOS:
+  shares Taskwarrior 3's database when there is one): a task icon on the
+  title bar, with the started task, the pane's project and the most urgent
+  tasks in its tooltip, and quick add (Ctrl+Shift+A, macOS:
   Cmd+Shift+A) with Taskwarrior's syntax. A pane's project comes from a
   `.taskproject` file or its git repository. See [Tasks](README.md#tasks).
 - A task list docked right of the panes (Ctrl+Shift+K, macOS: Cmd+Shift+K):
@@ -23,7 +24,7 @@ version and changelog section, and uses that section as the release notes.
   delete and undo.
 - Task sync with a taskchampion-sync-server or through a folder, using
   Taskwarrior's settings when lohtty has none; the secret is kept in the
-  system's credential store. A dot on the title bar shows the sync state.
+  system's credential store. A dot under the task icon shows the sync state.
 - Changes another program (`task`) makes to the task database show up at
   once.
 

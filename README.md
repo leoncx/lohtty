@@ -425,10 +425,10 @@ Taskwarrior 3's storage engine, so it works on Windows too. If Taskwarrior 3
 is installed (`$TASKDATA` or `~/.task`), lohtty uses the same database: tasks
 added in either show in both.
 
-- **Title bar:** the started task and how long it has run; otherwise the
-  pane's project and its pending count, with overdue tasks in red. Hover for
-  the most urgent tasks (sorted by Taskwarrior's urgency); click for the task
-  list.
+- **Title bar:** a task icon, green while a task is started, with a red dot
+  when tasks are overdue. Hover for the started task and how long it has
+  run, the pane's project and its counts, the most urgent tasks (sorted by
+  Taskwarrior's urgency) and the sync state; click for the task list.
 - **Task list** (Ctrl+Shift+K, macOS: Cmd+Shift+K), docked right of the
   panes: projects with their progress, a filter (`+bug pri:H
   due.before:eow`, `status:completed`, words), and the tasks. It follows the
@@ -456,9 +456,9 @@ secret goes in the system's credential store (Keychain, Windows Credential
 Manager, Secret Service): **Set the task sync secret** in the command palette.
 It can also come from `$LOHTTY_TASKS_SYNC_SECRET` or `sync.encryption_secret`
 in `.taskrc`. lohtty syncs at start, a few seconds after a change, every
-`interval`, and on demand (**Sync tasks now**, or s in the task list). A dot
-on the title bar shows how it went: green synced, yellow changes to send,
-blue syncing, red failed (hover for the error). Changes `task` makes to the
+`interval`, and on demand (**Sync tasks now**, or s in the task list). A small
+dot under the task icon shows how it went: green synced, yellow changes to
+send, blue syncing, red failed (hover for the error). Changes `task` makes to the
 same database show up at once.
 
 Dates: `today`, `tomorrow`, `eod`, `eow`, `eom`, weekdays (`fri`), durations
