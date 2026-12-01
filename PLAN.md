@@ -40,7 +40,8 @@ lohtty/
 │   ├── lohtty-term/           # Terminal session: PTY, alacritty Term, events, search
 │   ├── lohtty-graphics/       # OPTIONAL (feature `kitty-graphics`): parser, image store, placements
 │   ├── lohtty-ui/             # gpui views: Workspace, TabBar, PaneGroup, TerminalView, SearchBar
-│   └── lohtty-usage/          # coding agents' usage limits (Claude, Codex); no gpui
+│   ├── lohtty-usage/          # coding agents' usage limits (Claude, Codex); no gpui
+│   └── lohtty-tasks/          # tasks on TaskChampion (Taskwarrior 3's engine), linked in; no gpui
 └── tests/                     # vttest-style integration / snapshot tests
 ```
 
