@@ -95,7 +95,8 @@ pub struct TasksSyncConfig {
     /// Seconds between two syncs; 0 syncs only at start, after changes and
     /// on demand.
     pub interval: u64,
-    /// Use Taskwarrior's sync settings (taskrc) when none are set here.
+    /// Use Taskwarrior's sync settings (taskrc) when none are set here and
+    /// the tasks are in Taskwarrior's own database.
     pub taskrc: bool,
 }
 

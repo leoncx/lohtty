@@ -19,7 +19,7 @@ use taskchampion::{Server, Uuid};
 use crate::model::TaskItem;
 use crate::parse::Changes;
 use crate::store::{DB_FILE, Store, TaskError};
-use crate::sync::{SyncSettings, SyncState, read_taskrc, resolve, taskrc_path};
+use crate::sync::{SyncSettings, SyncState, load_taskrc, resolve};
 
 /// How often tasks are re-read without a command.
 const REFRESH_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -83,7 +83,7 @@ pub struct WorkerOptions {
     /// lohtty's sync settings.
     pub sync: SyncSettings,
     /// When lohtty's settings name no server or folder, use Taskwarrior's
-    /// (`taskrc`).
+    /// (`taskrc`), if `dir` is Taskwarrior's database.
     pub use_taskrc: bool,
     /// Between two syncs; zero syncs only at start, after changes and on
     /// demand.
@@ -185,15 +185,28 @@ impl<F: FnMut(Update)> Runner<F> {
         }
     }
 
+    /// Taskwarrior's sync settings, when they apply to this database.
     fn taskrc(&self) -> SyncSettings {
         if !self.options.use_taskrc || !self.options.sync.is_empty() {
             return SyncSettings::default();
         }
-        taskrc_path().map(|p| read_taskrc(&p)).unwrap_or_default()
+        let taskdata = std::env::var_os("TASKDATA").map(PathBuf::from);
+        load_taskrc().sync_for(&self.options.dir, taskdata)
     }
 
     fn run(mut self, messages: mpsc::Receiver<Message>, external: mpsc::Sender<Message>) {
-        self.sync_configured = !self.options.sync.is_empty() || !self.taskrc().is_empty();
+        let taskrc = self.taskrc();
+        if taskrc.is_empty()
+            && self.options.use_taskrc
+            && self.options.sync.is_empty()
+            && !load_taskrc().sync.is_empty()
+        {
+            tracing::info!(
+                "Taskwarrior's sync settings not used: {} isn't Taskwarrior's database",
+                self.options.dir.display()
+            );
+        }
+        self.sync_configured = !self.options.sync.is_empty() || !taskrc.is_empty();
         if self.sync_configured {
             self.next_sync = Some(Instant::now());
         } else {

@@ -3,7 +3,9 @@
 //! Settings come from lohtty's config, else from Taskwarrior's `taskrc`
 //! (`sync.server.url`, `sync.server.client_id`, `sync.encryption_secret`,
 //! `sync.local.server_dir`), so a machine already syncing with Taskwarrior
-//! syncs here too. The secret is looked up in `$LOHTTY_TASKS_SYNC_SECRET`,
+//! syncs here too. Taskwarrior's settings apply only when lohtty works on
+//! Taskwarrior's own database: a database of lohtty's own never joins
+//! Taskwarrior's server unless lohtty's config says so. The secret is looked up in `$LOHTTY_TASKS_SYNC_SECRET`,
 //! then the OS's credential store (Keychain, Credential Manager, Secret
 //! Service), then `taskrc`.
 
@@ -135,15 +137,54 @@ pub fn taskrc_path() -> Option<PathBuf> {
     [home, xdg].into_iter().flatten().find(|p| p.is_file())
 }
 
-/// The sync settings in a `taskrc` (missing or unreadable: none).
-pub fn read_taskrc(path: &Path) -> SyncSettings {
+/// What lohtty reads from a `taskrc`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Taskrc {
+    pub sync: SyncSettings,
+    /// `data.location`: where Taskwarrior keeps its database.
+    pub data_location: Option<PathBuf>,
+}
+
+impl Taskrc {
+    /// Taskwarrior's database folder: `$TASKDATA` (passed in), else
+    /// `data.location`, else `~/.task`.
+    pub fn data_dir(&self, taskdata: Option<PathBuf>) -> Option<PathBuf> {
+        taskdata
+            .or_else(|| self.data_location.clone())
+            .or_else(|| dirs::home_dir().map(|h| h.join(".task")))
+    }
+
+    /// The sync settings for a database in `dir`: Taskwarrior's when `dir`
+    /// is Taskwarrior's database, else none.
+    pub fn sync_for(&self, dir: &Path, taskdata: Option<PathBuf>) -> SyncSettings {
+        match self.data_dir(taskdata) {
+            Some(tw) if same_dir(dir, &tw) => self.sync.clone(),
+            _ => SyncSettings::default(),
+        }
+    }
+}
+
+/// Whether two paths name the same folder (through symlinks too).
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    real(a) == real(b)
+}
+
+/// The `taskrc` found by [`taskrc_path`] (none: empty).
+pub fn load_taskrc() -> Taskrc {
+    taskrc_path().map(|p| read_taskrc(&p)).unwrap_or_default()
+}
+
+/// What a `taskrc` says (missing or unreadable: nothing).
+pub fn read_taskrc(path: &Path) -> Taskrc {
     std::fs::read_to_string(path)
         .map(|text| parse_taskrc(&text))
         .unwrap_or_default()
 }
 
-fn parse_taskrc(text: &str) -> SyncSettings {
-    let mut s = SyncSettings::default();
+fn parse_taskrc(text: &str) -> Taskrc {
+    let mut rc = Taskrc::default();
+    let s = &mut rc.sync;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         let Some((key, value)) = line.split_once('=') else {
@@ -157,10 +198,11 @@ fn parse_taskrc(text: &str) -> SyncSettings {
             "sync.server.client_id" => s.client_id = value,
             "sync.encryption_secret" => s.secret = value,
             "sync.local.server_dir" => s.folder = value.map(|v| expand_home(&v)),
+            "data.location" => rc.data_location = value.map(|v| expand_home(&v)),
             _ => {}
         }
     }
-    s
+    rc
 }
 
 fn expand_home(path: &str) -> PathBuf {
@@ -214,29 +256,65 @@ mod tests {
 
     #[test]
     fn taskrc() {
-        let s = parse_taskrc(
+        let rc = parse_taskrc(
             "# comment\n\
              sync.server.url = https://tw.example.org  # trailing\n\
              sync.server.client_id=5c4f2a7e-8a1b-4c3d-9e0f-112233445566\n\
              sync.encryption_secret=s3cret\n\
              include light-256.theme\n\
-             data.location=~/.task\n",
+             data.location=~/tasks\n",
         );
+        let s = &rc.sync;
         assert_eq!(s.server.as_deref(), Some("https://tw.example.org"));
         assert_eq!(s.client_id.as_deref(), Some(ID));
         assert_eq!(s.secret.as_deref(), Some("s3cret"));
         assert_eq!(s.folder, None);
-        assert_eq!(
-            parse_taskrc("sync.server.origin=http://old")
-                .server
-                .as_deref(),
-            Some("http://old")
-        );
         let home = dirs::home_dir().unwrap();
+        assert_eq!(rc.data_location, Some(home.join("tasks")));
+        let old = parse_taskrc("sync.server.origin=http://old");
+        assert_eq!(old.sync.server.as_deref(), Some("http://old"));
         assert_eq!(
-            parse_taskrc("sync.local.server_dir=~/sync").folder,
+            parse_taskrc("sync.local.server_dir=~/sync").sync.folder,
             Some(home.join("sync"))
         );
+    }
+
+    #[test]
+    fn taskwarrior_data_dir() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(Taskrc::default().data_dir(None), Some(home.join(".task")));
+        let rc = Taskrc {
+            data_location: Some("/tw".into()),
+            ..Taskrc::default()
+        };
+        assert_eq!(rc.data_dir(None), Some("/tw".into()));
+        assert_eq!(rc.data_dir(Some("/env".into())), Some("/env".into()));
+    }
+
+    #[test]
+    fn taskrc_sync_only_for_taskwarriors_database() {
+        let tw = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let rc = Taskrc {
+            sync: SyncSettings {
+                folder: Some("/server".into()),
+                ..SyncSettings::default()
+            },
+            data_location: Some(tw.path().to_owned()),
+        };
+        assert_eq!(rc.sync_for(tw.path(), None), rc.sync);
+        assert!(rc.sync_for(other.path(), None).is_empty());
+        // $TASKDATA moves Taskwarrior's database.
+        let env = Some(other.path().to_owned());
+        assert_eq!(rc.sync_for(other.path(), env.clone()), rc.sync);
+        assert!(rc.sync_for(tw.path(), env).is_empty());
+        // The same folder through a symlink.
+        #[cfg(unix)]
+        {
+            let link = other.path().join("link");
+            std::os::unix::fs::symlink(tw.path(), &link).unwrap();
+            assert_eq!(rc.sync_for(&link, None), rc.sync);
+        }
     }
 
     #[test]

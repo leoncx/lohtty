@@ -46,8 +46,9 @@ type Result<T, E = TaskError> = std::result::Result<T, E>;
 
 /// Where tasks live when the config doesn't say:
 /// 1. `$TASKDATA`, as Taskwarrior;
-/// 2. Taskwarrior 3's data, if there is some (`~/.task`, then
-///    `$XDG_DATA_HOME/task`), so both see the same tasks;
+/// 2. Taskwarrior 3's database, if there is one (`data.location` in its
+///    `taskrc`, else `~/.task`; then `<data dir>/task`), so both see the
+///    same tasks;
 /// 3. lohtty's own data directory.
 ///
 /// Taskwarrior 2's files (`pending.data`) aren't read: `task import` them
@@ -57,7 +58,7 @@ pub fn default_data_dir() -> Option<PathBuf> {
         return Some(dir.into());
     }
     let candidates = [
-        dirs::home_dir().map(|h| h.join(".task")),
+        crate::sync::load_taskrc().data_dir(None),
         dirs::data_dir().map(|d| d.join("task")),
     ];
     if let Some(dir) = candidates
