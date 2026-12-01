@@ -24,6 +24,7 @@ use crate::command_palette::{Command, CommandPalette, PaletteEvent, shortcut_tex
 use crate::notifier::{self, Notifier, TaskbarProgress};
 use crate::pane_tree::{Axis, Direction, PaneTree, Removed, SplitId};
 use crate::settings::{SettingsDialog, SettingsEvent};
+use crate::task_panel::{PanelEvent, TaskPanel};
 use crate::tasks::{QuickAdd, QuickAddEvent};
 use crate::terminal_view::{TerminalEvent, spawn_session};
 use crate::usage_meter::UsageBoard;
@@ -56,6 +57,7 @@ actions!(
         TogglePaneZoom,
         OpenCommandPalette,
         AddTask,
+        ToggleTaskPanel,
         StopTask,
         CompleteTask,
         UndoTaskChange,
@@ -112,6 +114,7 @@ fn palette_commands(recording: bool) -> Vec<(&'static str, Box<dyn gpui::Action>
             Box::new(t::ToggleRecording),
         ),
         ("Add a task", Box::new(AddTask)),
+        ("Show / hide the task list", Box::new(ToggleTaskPanel)),
         ("Stop the started task", Box::new(StopTask)),
         ("Complete the started task", Box::new(CompleteTask)),
         ("Undo the last task change", Box::new(UndoTaskChange)),
@@ -176,6 +179,15 @@ pub fn key_bindings() -> Vec<KeyBinding> {
                 "ctrl-shift-a"
             },
             AddTask,
+            ctx,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-k"
+            } else {
+                "ctrl-shift-k"
+            },
+            ToggleTaskPanel,
             ctx,
         ),
         KeyBinding::new("ctrl-tab", NextTab, ctx),
@@ -290,6 +302,8 @@ pub struct Workspace {
     task_clock: Option<Task<()>>,
     /// The open quick-add box.
     quick_add: Option<(Entity<QuickAdd>, Subscription)>,
+    /// The task list, docked right of the panes.
+    task_panel: Option<(Entity<TaskPanel>, Subscription)>,
     _watcher: Option<ConfigWatcher>,
     _reload: Task<()>,
     _notification_clicks: Task<()>,
@@ -415,6 +429,7 @@ impl Workspace {
             pane_project_dir: None,
             task_clock: None,
             quick_add: None,
+            task_panel: None,
             _watcher: watcher,
             _reload: reload,
             _notification_clicks: notification_clicks,
@@ -982,6 +997,12 @@ impl Workspace {
             self.task_worker = spawn_task_worker(&config.tasks, &self.task_tx);
             self.tasks = None;
             self.task_clock = None;
+            if self.task_worker.is_none() {
+                self.task_panel = None;
+            }
+        }
+        if let Some((panel, _)) = &self.task_panel {
+            panel.update(cx, |panel, cx| panel.set_theme(theme.clone(), cx));
         }
         window.set_background_appearance(window_background(&config.window));
         for pane in self.tabs.iter().flat_map(|t| t.panes.panes()) {
@@ -1033,6 +1054,10 @@ impl Workspace {
                     let id = task.id.map(|i| format!(" {i}")).unwrap_or_default();
                     self.show_notice(format!("{what} task{id}: {}", task.description), false, cx);
                 }
+                if let Some((panel, _)) = &self.task_panel {
+                    let snapshot = Some(snapshot.clone());
+                    panel.update(cx, |panel, cx| panel.set_snapshot(snapshot, cx));
+                }
                 self.tasks = Some(snapshot);
                 self.run_task_clock(cx);
             }
@@ -1047,7 +1072,7 @@ impl Workspace {
 
     /// Looks up the active pane's project when its directory changed, or
     /// always with `force` (a `.taskproject` may have been written since).
-    fn refresh_pane_project(&mut self, force: bool, cx: &App) {
+    fn refresh_pane_project(&mut self, force: bool, cx: &mut Context<Self>) {
         let dir = self
             .tabs
             .get(self.active_tab)
@@ -1057,6 +1082,10 @@ impl Workspace {
         }
         self.pane_project = dir.as_deref().and_then(lohtty_tasks::project_for_dir);
         self.pane_project_dir = dir;
+        if let Some((panel, _)) = &self.task_panel {
+            let project = self.pane_project.clone();
+            panel.update(cx, |panel, cx| panel.set_pane_project(project, cx));
+        }
     }
 
     /// The started task the title bar shows.
@@ -1125,6 +1154,80 @@ impl Workspace {
         window.focus(&quick_add.focus_handle(cx));
         self.quick_add = Some((quick_add, subscription));
         cx.notify();
+    }
+
+    /// Opens the task list and gives it the keyboard; closes it if it has
+    /// the keyboard already.
+    fn toggle_task_panel(
+        &mut self,
+        _: &ToggleTaskPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.task_worker.is_none() {
+            self.send_task_command(lohtty_tasks::Command::Refresh, cx);
+            return;
+        }
+        if let Some((panel, _)) = &self.task_panel {
+            if panel.focus_handle(cx).contains_focused(window, cx) {
+                self.task_panel = None;
+                self.focus_active_pane(window, cx);
+            } else {
+                window.focus(&panel.focus_handle(cx));
+            }
+            cx.notify();
+            return;
+        }
+        self.refresh_pane_project(true, cx);
+        let (snapshot, project, theme) = (
+            self.tasks.clone(),
+            self.pane_project.clone(),
+            self.theme.clone(),
+        );
+        let panel = cx.new(|cx| TaskPanel::new(snapshot, project, theme, window, cx));
+        let subscription = cx.subscribe_in(&panel, window, Self::on_panel_event);
+        window.focus(&panel.focus_handle(cx));
+        self.task_panel = Some((panel, subscription));
+        cx.notify();
+    }
+
+    fn on_panel_event(
+        &mut self,
+        _: &Entity<TaskPanel>,
+        event: &PanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PanelEvent::Command(command) => {
+                let named = |uuid: &Uuid| {
+                    self.tasks
+                        .as_ref()
+                        .and_then(|s| s.tasks.iter().find(|t| t.uuid == *uuid))
+                        .map(|t| t.description.clone())
+                };
+                let notice = match command {
+                    lohtty_tasks::Command::Done(uuid) => {
+                        named(uuid).map(|d| format!("Completed: {d}"))
+                    }
+                    lohtty_tasks::Command::Delete(uuid) => {
+                        named(uuid).map(|d| format!("Deleted: {d} (u undoes)"))
+                    }
+                    lohtty_tasks::Command::Undo => Some("Undid the last task change".to_owned()),
+                    _ => None,
+                };
+                self.send_task_command(command.clone(), cx);
+                if let Some(notice) = notice {
+                    self.show_notice(notice, false, cx);
+                }
+            }
+            PanelEvent::AddTask => self.add_task(&AddTask, window, cx),
+            PanelEvent::FocusTerminal => self.focus_active_pane(window, cx),
+            PanelEvent::Close => {
+                self.task_panel = None;
+                self.focus_active_pane(window, cx);
+            }
+        }
     }
 
     fn on_quick_add_event(

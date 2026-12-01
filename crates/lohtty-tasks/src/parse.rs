@@ -11,10 +11,10 @@
 use std::str::FromStr;
 
 use taskchampion::Tag;
-use taskchampion::chrono::{DateTime, TimeZone, Utc};
+use taskchampion::chrono::{DateTime, TimeZone, Timelike, Utc};
 
 use crate::dates::parse_date;
-use crate::model::Priority;
+use crate::model::{Priority, TaskItem};
 
 /// What to set on a task. `None` leaves a field alone; `Some(None)` clears
 /// it.
@@ -173,6 +173,82 @@ pub fn parse_changes<Tz: TimeZone>(input: &str, now: &DateTime<Tz>) -> Result<Ch
     Ok(changes)
 }
 
+/// The line that edits `task`: its description, then its attributes, as
+/// [`parse_changes`] reads them. Dates are in `tz` (the user's zone).
+pub fn edit_line<Tz: TimeZone>(task: &TaskItem, tz: &Tz) -> String {
+    let mut parts = vec![task.description.clone()];
+    if let Some(p) = &task.project {
+        parts.push(format!("project:{p}"));
+    }
+    if let Some(p) = task.priority {
+        parts.push(format!("pri:{}", p.as_str()));
+    }
+    for (key, date) in [
+        ("due", task.due),
+        ("wait", task.wait),
+        ("scheduled", task.scheduled),
+    ] {
+        if let Some(d) = date {
+            parts.push(format!("{key}:{}", date_text(d, tz)));
+        }
+    }
+    parts.extend(task.tags.iter().map(|t| format!("+{t}")));
+    parts.join(" ")
+}
+
+/// A date as [`parse_date`] reads it back to the same second.
+fn date_text<Tz: TimeZone>(date: DateTime<Utc>, tz: &Tz) -> String {
+    let local = date.with_timezone(tz).naive_local();
+    let format = match (local.hour(), local.minute(), local.second()) {
+        (0, 0, 0) => "%Y-%m-%d",
+        (_, _, 0) => "%Y-%m-%dT%H:%M",
+        _ => "%Y-%m-%dT%H:%M:%S",
+    };
+    local.format(format).to_string()
+}
+
+/// The changes an edited line makes to `task`. The line is the whole task,
+/// as [`edit_line`] wrote it: an attribute or tag no longer in it is
+/// removed. Attributes typed later win, so appending `due:mon` or `-ui` to
+/// the line works too. Only what differs is in the result.
+pub fn parse_edit<Tz: TimeZone>(
+    task: &TaskItem,
+    line: &str,
+    now: &DateTime<Tz>,
+) -> Result<Changes, ParseError> {
+    let parsed = parse_changes(line, now)?;
+    let description = parsed
+        .description
+        .ok_or_else(|| ParseError::new("description", "a task needs one"))?;
+    fn differs<T: PartialEq>(new: Option<T>, old: Option<T>) -> Option<Option<T>> {
+        (new != old).then_some(new)
+    }
+    let tags: Vec<String> = parsed
+        .add_tags
+        .into_iter()
+        .filter(|t| !parsed.remove_tags.contains(t))
+        .collect();
+    Ok(Changes {
+        description: (description != task.description).then_some(description),
+        project: differs(parsed.project.flatten(), task.project.clone()),
+        priority: differs(parsed.priority.flatten(), task.priority),
+        due: differs(parsed.due.flatten(), task.due),
+        wait: differs(parsed.wait.flatten(), task.wait),
+        scheduled: differs(parsed.scheduled.flatten(), task.scheduled),
+        add_tags: tags
+            .iter()
+            .filter(|t| !task.tags.contains(t))
+            .cloned()
+            .collect(),
+        remove_tags: task
+            .tags
+            .iter()
+            .filter(|t| !tags.contains(t))
+            .cloned()
+            .collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +311,60 @@ mod tests {
         assert_eq!(err("x pri:urgent").token, "pri:urgent");
         assert_eq!(err("x +ACTIVE").token, "+ACTIVE");
         assert_eq!(err("x status:done").token, "status:done");
+    }
+
+    fn sample() -> TaskItem {
+        let mut t = crate::test_util::task("Fix drag");
+        t.project = Some("lohtty.ui".to_owned());
+        t.priority = Some(Priority::H);
+        t.due = parse_date("fri", &now());
+        t.wait = parse_date("2026-12-02T09:30", &now());
+        t.scheduled =
+            parse_date("90min", &now()).map(|d| d + taskchampion::chrono::Duration::seconds(7));
+        t.tags = vec!["bug".to_owned(), "ui".to_owned()];
+        t
+    }
+
+    #[test]
+    fn edit_line_round_trips() {
+        let t = sample();
+        let line = edit_line(&t, &now().timezone());
+        assert_eq!(
+            line,
+            "Fix drag project:lohtty.ui pri:H due:2026-12-04 wait:2026-12-02T09:30 \
+             scheduled:2026-12-01T17:00:07 +bug +ui"
+        );
+        // Unchanged: nothing to do.
+        assert!(parse_edit(&t, &line, &now()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn edit_removes_what_left_the_line() {
+        let t = sample();
+        let c = parse_edit(&t, "Fix tab drag +ui +new due:fri", &now()).unwrap();
+        assert_eq!(c.description.as_deref(), Some("Fix tab drag"));
+        assert_eq!(c.project, Some(None));
+        assert_eq!(c.priority, Some(None));
+        assert_eq!(c.due, None);
+        assert_eq!(c.wait, Some(None));
+        assert_eq!(c.scheduled, Some(None));
+        assert_eq!(c.add_tags, ["new"]);
+        assert_eq!(c.remove_tags, ["bug"]);
+    }
+
+    #[test]
+    fn edit_appended_attributes_win() {
+        let t = sample();
+        let line = format!(
+            "{} due:tomorrow -ui pri:L",
+            edit_line(&t, &now().timezone())
+        );
+        let c = parse_edit(&t, &line, &now()).unwrap();
+        assert_eq!(c.due, Some(parse_date("tomorrow", &now())));
+        assert_eq!(c.priority, Some(Some(Priority::L)));
+        assert_eq!(c.remove_tags, ["ui"]);
+        assert!(c.add_tags.is_empty() && c.description.is_none() && c.project.is_none());
+        assert!(parse_edit(&t, "project:x", &now()).is_err());
     }
 
     #[test]

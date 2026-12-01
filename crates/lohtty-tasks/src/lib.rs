@@ -25,7 +25,7 @@ mod worker;
 
 pub use filter::Filter;
 pub use model::{Annotation, Priority, Status, TaskItem, is_within};
-pub use parse::{Changes, ParseError, parse_changes};
+pub use parse::{Changes, ParseError, edit_line, parse_changes, parse_edit};
 pub use project::{PROJECT_FILE, ProjectNode, project_for_dir, project_tree};
 pub use store::{DB_FILE, Store, TaskError, default_data_dir};
 pub use taskchampion::Uuid;

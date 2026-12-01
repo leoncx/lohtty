@@ -104,20 +104,20 @@ fn local_date(date: DateTime<Utc>) -> String {
 
 /// Colors for tasks, from the theme.
 #[derive(Clone, Copy)]
-struct TaskColors {
-    fg: Rgba,
-    muted: Rgba,
-    bg: Rgba,
-    border: Rgba,
-    chip: Rgba,
-    red: Rgba,
-    yellow: Rgba,
-    green: Rgba,
-    blue: Rgba,
+pub(crate) struct TaskColors {
+    pub fg: Rgba,
+    pub muted: Rgba,
+    pub bg: Rgba,
+    pub border: Rgba,
+    pub chip: Rgba,
+    pub red: Rgba,
+    pub yellow: Rgba,
+    pub green: Rgba,
+    pub blue: Rgba,
 }
 
 impl TaskColors {
-    fn new(t: &Theme) -> Self {
+    pub(crate) fn new(t: &Theme) -> Self {
         Self {
             fg: to_rgba(t.foreground),
             muted: to_rgba(mix(t.foreground, t.background, 0.45)),
@@ -131,7 +131,7 @@ impl TaskColors {
         }
     }
 
-    fn priority(&self, p: Priority) -> Rgba {
+    pub(crate) fn priority(&self, p: Priority) -> Rgba {
         match p {
             Priority::H => self.red,
             Priority::M => self.yellow,

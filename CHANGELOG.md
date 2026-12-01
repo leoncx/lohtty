@@ -18,6 +18,9 @@ version and changelog section, and uses that section as the release notes.
   pane's project on the title bar, and quick add (Ctrl+Shift+A, macOS:
   Cmd+Shift+A) with Taskwarrior's syntax. A pane's project comes from a
   `.taskproject` file or its git repository. See [Tasks](README.md#tasks).
+- A task list docked right of the panes (Ctrl+Shift+K, macOS: Cmd+Shift+K):
+  projects and their progress, a filter, and keys to start, complete, edit,
+  delete and undo.
 
 ## [0.4.0] - 2026-11-19
 

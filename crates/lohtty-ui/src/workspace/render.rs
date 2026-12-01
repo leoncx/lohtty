@@ -563,18 +563,24 @@ impl Workspace {
         let project = self.pane_project.as_deref();
         let scope = crate::tasks::scope(snapshot, project, now);
         let active = self.active_task();
-        let shortcut = self
-            .tabs
-            .get(self.active_tab)
-            .and_then(|tab| {
-                window
-                    .bindings_for_action_in(&AddTask, &tab.active.focus_handle(cx))
-                    .first()
-                    .map(shortcut_text)
-            })
-            .map(|s| format!("Click to add a task ({s})"))
-            .unwrap_or_else(|| "Click to add a task".to_owned());
-        let tooltip = crate::tasks::TasksTooltip::build(&scope, active, shortcut.into(), t);
+        let keys = |action: &dyn gpui::Action| {
+            self.tabs
+                .get(self.active_tab)
+                .and_then(|tab| {
+                    window
+                        .bindings_for_action_in(action, &tab.active.focus_handle(cx))
+                        .first()
+                        .map(shortcut_text)
+                })
+                .map(|s| format!(" ({s})"))
+                .unwrap_or_default()
+        };
+        let hint = format!(
+            "Click for the task list{} \u{00B7} add a task{}",
+            keys(&ToggleTaskPanel),
+            keys(&AddTask)
+        );
+        let tooltip = crate::tasks::TasksTooltip::build(&scope, active, hint.into(), t);
 
         let content = match active {
             Some(task) => div()
@@ -644,7 +650,9 @@ impl Workspace {
                 .tooltip(tooltip)
                 .child(content)
                 .children(overdue)
-                .on_click(cx.listener(|this, _, window, cx| this.add_task(&AddTask, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_task_panel(&ToggleTaskPanel, window, cx)
+                }))
                 .into_any_element(),
         )
     }
@@ -1112,6 +1120,7 @@ impl Render for Workspace {
                     .on_action(cx.listener(Self::close_pane))
                     .on_action(cx.listener(Self::toggle_pane_zoom))
                     .on_action(cx.listener(Self::add_task))
+                    .on_action(cx.listener(Self::toggle_task_panel))
                     .on_action(cx.listener(Self::stop_task))
                     .on_action(cx.listener(Self::complete_task))
                     .on_action(cx.listener(Self::undo_task_change))
@@ -1178,7 +1187,10 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .bg(self.translucent(to_rgba(theme.background)))
-                    .child(body)
+                    .flex()
+                    .flex_row()
+                    .child(div().flex_1().min_w_0().h_full().child(body))
+                    .children(self.task_panel.as_ref().map(|(panel, _)| panel.clone()))
                     // The settings dialog covers the panes but not the title
                     // bar, so the window can still be moved or closed.
                     .children(self.settings.as_ref().map(|(dialog, _)| {

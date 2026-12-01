@@ -420,7 +420,15 @@ added in either show in both.
 
 - **Title bar:** the started task and how long it has run; otherwise the
   pane's project and its pending count, with overdue tasks in red. Hover for
-  the most urgent tasks (sorted by Taskwarrior's urgency); click to add one.
+  the most urgent tasks (sorted by Taskwarrior's urgency); click for the task
+  list.
+- **Task list** (Ctrl+Shift+K, macOS: Cmd+Shift+K), docked right of the
+  panes: projects with their progress, a filter (`+bug pri:H
+  due.before:eow`, `status:completed`, words), and the tasks. It follows the
+  pane's project until you pick another. On the list: Up/Down or j/k move,
+  Enter starts or stops, d completes (or click the circle), e edits the task
+  as one line (remove `+tag` or `due:…` from it, or add new ones at the end),
+  a adds, x deletes, u undoes, / filters, Esc goes back to the terminal.
 - **Quick add** (Ctrl+Shift+A, macOS: Cmd+Shift+A) takes a line in
   Taskwarrior's syntax, `Fix tab drag +ui pri:H due:fri`, and shows how it
   reads as you type. Enter adds the task, Shift+Enter adds and starts it.
@@ -460,6 +468,7 @@ paste, search and tabs. The command palette (Ctrl+Shift+P) lists them all.
 | Zoom the pane (fill the tab) / show all panes | Ctrl+Shift+Z (macOS: Cmd+Shift+Enter) |
 | Close pane | Ctrl+Shift+W |
 | Add a task | Ctrl+Shift+A (macOS: Cmd+Shift+A) |
+| Show / focus / hide the task list | Ctrl+Shift+K (macOS: Cmd+Shift+K) |
 | Settings | Ctrl+, (macOS: Cmd+,) |
 | Word left / right, delete the next word (macOS, in the shell) | Option+Left / Option+Right, Option+Fn+Delete |
 
