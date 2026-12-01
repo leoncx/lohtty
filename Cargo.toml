@@ -14,6 +14,7 @@ lohtty-theme = { path = "crates/lohtty-theme" }
 lohtty-term = { path = "crates/lohtty-term" }
 lohtty-ui = { path = "crates/lohtty-ui" }
 lohtty-usage = { path = "crates/lohtty-usage" }
+lohtty-tasks = { path = "crates/lohtty-tasks" }
 
 # Pinned exactly: gpui is pre-1.0 and breaks between releases.
 gpui = "=0.2.2"

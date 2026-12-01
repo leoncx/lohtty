@@ -1,0 +1,46 @@
+[package]
+name = "lohtty-tasks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Task management built on TaskChampion, the storage and sync engine of
+# Taskwarrior 3. Linked in, so no `task` binary is needed, on any OS. Reads
+# and writes the same database as Taskwarrior 3. No gpui here.
+
+[dependencies]
+dirs.workspace = true
+# Its chrono is re-exported as `taskchampion::chrono`; use that one.
+taskchampion = { version = "3.2", default-features = false, features = [
+    "storage-sqlite",
+    "bundled",
+    # Sync: a taskchampion-sync-server, or a folder.
+    "server-sync",
+    "server-local",
+    "tls-webpki-roots",
+] }
+# The sync secret lives in the OS's credential store.
+keyring-core = "1"
+thiserror.workspace = true
+# TaskChampion's API is async: the worker thread drives it with a
+# current-thread runtime.
+tokio = { version = "1", features = ["rt", "time", "net"] }
+# Notices changes another program (`task`) makes to the database.
+notify = "8"
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Pure Rust D-Bus: no libdbus to install.
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

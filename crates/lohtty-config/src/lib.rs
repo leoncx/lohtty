@@ -37,6 +37,7 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     pub usage: UsageConfig,
     pub recording: RecordingConfig,
+    pub tasks: TasksConfig,
 }
 
 impl Default for Config {
@@ -52,6 +53,61 @@ impl Default for Config {
             notifications: NotificationsConfig::default(),
             usage: UsageConfig::default(),
             recording: RecordingConfig::default(),
+            tasks: TasksConfig::default(),
+        }
+    }
+}
+
+/// Tasks (Taskwarrior-style), on the title bar and in quick add.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TasksConfig {
+    pub enabled: bool,
+    /// Folder of the task database. By default Taskwarrior 3's, if it has
+    /// one (`$TASKDATA`, `~/.task`), so both share tasks; else lohtty's own.
+    pub data_dir: Option<PathBuf>,
+    pub sync: TasksSyncConfig,
+}
+
+impl Default for TasksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            data_dir: None,
+            sync: TasksSyncConfig::default(),
+        }
+    }
+}
+
+/// Syncing tasks with a taskchampion-sync-server, or through a folder. The
+/// server's secret isn't kept here: it goes in the OS's credential store
+/// (command palette: Set the task sync secret).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TasksSyncConfig {
+    /// A taskchampion-sync-server's URL.
+    pub server: Option<String>,
+    /// This replica's id on the server (a UUID); replicas of one user
+    /// share it.
+    pub client_id: Option<String>,
+    /// A folder to sync through instead of a server.
+    pub folder: Option<PathBuf>,
+    /// Seconds between two syncs; 0 syncs only at start, after changes and
+    /// on demand.
+    pub interval: u64,
+    /// Use Taskwarrior's sync settings (taskrc) when none are set here and
+    /// the tasks are in Taskwarrior's own database.
+    pub taskrc: bool,
+}
+
+impl Default for TasksSyncConfig {
+    fn default() -> Self {
+        Self {
+            server: None,
+            client_id: None,
+            folder: None,
+            interval: 300,
+            taskrc: true,
         }
     }
 }
@@ -281,6 +337,32 @@ mod tests {
     #[test]
     fn empty_file_gives_defaults() {
         assert_eq!(Config::parse("", "x".into()).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn tasks_section() {
+        let cfg = Config::parse(
+            "[tasks]
+enabled = false
+data_dir = \"D:/tasks\"
+
+[tasks.sync]
+server = \"https://tw.example.org\"
+client_id = \"5c4f2a7e-8a1b-4c3d-9e0f-112233445566\"
+interval = 0
+",
+            "x".into(),
+        )
+        .unwrap();
+        assert!(!cfg.tasks.enabled);
+        assert_eq!(cfg.tasks.data_dir, Some(PathBuf::from("D:/tasks")));
+        assert_eq!(
+            cfg.tasks.sync.server.as_deref(),
+            Some("https://tw.example.org")
+        );
+        assert_eq!(cfg.tasks.sync.interval, 0);
+        assert!(cfg.tasks.sync.taskrc);
+        assert!(Config::default().tasks.enabled);
     }
 
     #[test]

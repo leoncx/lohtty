@@ -28,6 +28,7 @@ Written in Rust with [gpui](https://gpui.rs) and
 - [Shell integration](#shell-integration)
 - [Recording (asciinema)](#recording-asciinema)
 - [Coding agents](#coding-agents)
+- [Tasks](#tasks)
 - [Keyboard shortcuts and mouse](#keyboard-shortcuts-and-mouse)
 - [Troubleshooting](#troubleshooting)
 - [Project status](#project-status)
@@ -228,6 +229,17 @@ claude = true              # Claude's limits on the title bar (needs Claude Code
 codex = true               # Codex's limits (from its session logs)
 refresh = 120              # seconds between two checks of Claude's usage (60 at least)
 
+[tasks]
+enabled = true             # tasks on the title bar and quick add
+# data_dir = 'D:\tasks'    # default: Taskwarrior 3's database if there is one, else lohtty's
+
+[tasks.sync]               # unset: Taskwarrior's sync settings (taskrc), on Taskwarrior's database
+# server = 'https://tw.example.org'   # a taskchampion-sync-server
+# client_id = '…'          # a UUID; the same on every machine
+# folder = 'D:\sync\tasks' # or sync through a folder instead
+interval = 300             # seconds between syncs; 0: at start, after changes and on demand
+taskrc = true              # use Taskwarrior's settings when none are set here (Taskwarrior's database only)
+
 [recording]
 # dir = 'D:\casts'         # default: lohtty in your Videos folder
 format = 3                 # asciicast version; 2 for older players
@@ -405,6 +417,57 @@ Windows Terminal does, so programs that read console key events (Codex) see
 the Shift. Programs that use neither still get a plain Enter: use Ctrl+J, or
 `\` then Enter, in Claude Code.
 
+## Tasks
+
+lohtty keeps a task list in Taskwarrior's format, without Taskwarrior
+installed: it links [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion),
+Taskwarrior 3's storage engine, so it works on Windows too. If Taskwarrior 3
+is installed (`$TASKDATA` or `~/.task`), lohtty uses the same database: tasks
+added in either show in both.
+
+- **Title bar:** a task icon, green while a task is started, with a red dot
+  when tasks are overdue. Hover for the started task and how long it has
+  run, the pane's project and its counts, the most urgent tasks (sorted by
+  Taskwarrior's urgency) and the sync state; click for the task list.
+- **Task list** (Ctrl+Shift+K, macOS: Cmd+Shift+K), docked right of the
+  panes: projects with their progress, a filter (`+bug pri:H
+  due.before:eow`, `status:completed`, words), and the tasks. It follows the
+  pane's project until you pick another. On the list: Up/Down or j/k move,
+  Enter starts or stops, d completes (or click the circle), e edits the task
+  as one line (remove `+tag` or `due:…` from it, or add new ones at the end),
+  a adds, x deletes, u undoes, / filters, Esc goes back to the terminal.
+- **Quick add** (Ctrl+Shift+A, macOS: Cmd+Shift+A) takes a line in
+  Taskwarrior's syntax, `Fix tab drag +ui pri:H due:fri`, and shows how it
+  reads as you type. Enter adds the task, Shift+Enter adds and starts it.
+  Text selected in the terminal is filled in.
+- **Project of a pane:** the first line of the nearest `.taskproject` file
+  above the shell's directory, else the git repository's name. Quick add
+  uses it when the line names no `project:`.
+- **Command palette:** stop or complete the started task, undo the last
+  change.
+
+**Sync.** Tasks sync with a
+[taskchampion-sync-server](https://github.com/GothenburgBitFactory/taskchampion-sync-server),
+the server Taskwarrior 3 uses, or through a folder, set in `[tasks.sync]`.
+Without settings there, lohtty uses Taskwarrior's (`sync.server.url`,
+`sync.server.client_id`, `sync.local.server_dir` in `.taskrc`), so a machine
+already syncing with Taskwarrior syncs here too. That only applies when
+lohtty works on Taskwarrior's own database (`$TASKDATA`, `data.location`,
+else `~/.task`): a `data_dir` of its own never joins Taskwarrior's server
+unless `[tasks.sync]` says so. The server's encryption
+secret goes in the system's credential store (Keychain, Windows Credential
+Manager, Secret Service): **Set the task sync secret** in the command palette.
+It can also come from `$LOHTTY_TASKS_SYNC_SECRET` or `sync.encryption_secret`
+in `.taskrc`. lohtty syncs at start, a few seconds after a change, every
+`interval`, and on demand (**Sync tasks now**, or s in the task list). A small
+dot under the task icon shows how it went: green synced, yellow changes to
+send, blue syncing, red failed (hover for the error). Changes `task` makes to the
+same database show up at once.
+
+Dates: `today`, `tomorrow`, `eod`, `eow`, `eom`, weekdays (`fri`), durations
+(`3d`, `2w`, `90min`) and ISO dates (`2027-01-15`, `2027-01-15T09:30`).
+Recurrence, dependencies and Taskwarrior's hooks aren't supported yet.
+
 ## Keyboard shortcuts and mouse
 
 The Windows and Linux shortcuts. On macOS, Cmd replaces Ctrl+Shift for copy,
@@ -429,6 +492,8 @@ paste, search and tabs. The command palette (Ctrl+Shift+P) lists them all.
 | Move focus between panes | Alt+Arrow, or Ctrl+Alt+Arrow (macOS: Cmd+Option+Arrow) |
 | Zoom the pane (fill the tab) / show all panes | Ctrl+Shift+Z (macOS: Cmd+Shift+Enter) |
 | Close pane | Ctrl+Shift+W |
+| Add a task | Ctrl+Shift+A (macOS: Cmd+Shift+A) |
+| Show / focus / hide the task list | Ctrl+Shift+K (macOS: Cmd+Shift+K) |
 | Settings | Ctrl+, (macOS: Cmd+,) |
 | Word left / right, delete the next word (macOS, in the shell) | Option+Left / Option+Right, Option+Fn+Delete |
 

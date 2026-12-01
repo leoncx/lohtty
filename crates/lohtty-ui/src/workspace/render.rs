@@ -355,6 +355,11 @@ impl Workspace {
                 0.0
             } + self.tool_buttons() as f32 * TOOL_BUTTON_WIDTH
                 + self.usage.entries().len() as f32 * USAGE_BUTTON_WIDTH
+                + if self.tasks.is_some() {
+                    TOOL_BUTTON_WIDTH
+                } else {
+                    0.0
+                }
                 + 8.0;
             let centered = bar - 2.0 * left.max(right) - 40.0;
             if centered >= 160.0 {
@@ -427,6 +432,7 @@ impl Workspace {
                         .child(self.drag_area(div().flex_1(), cx))
                     }),
             )
+            .children(self.render_task_button(window, cx))
             .child(self.render_usage(cx))
             .child(self.inert_while_settings(self.render_split_buttons(cx)))
             .child(self.render_settings_button(window, cx))
@@ -539,6 +545,90 @@ impl Workspace {
                             }
                         }))
                 }),
+        )
+    }
+
+    /// The tasks button: an icon, green while a task is started, with a
+    /// red dot when tasks are overdue and a small dot for the sync state.
+    /// The tooltip has the details (started task, counts, most urgent
+    /// tasks, sync); a click opens the task list.
+    fn render_task_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let snapshot = self.tasks.as_deref()?;
+        let t = &self.theme;
+        let hover = to_rgba(mix(t.background, t.foreground, 0.12));
+        let color = to_rgba(mix(t.foreground, t.background, 0.25));
+        let now = lohtty_tasks::chrono::Utc::now();
+        let scope = crate::tasks::scope(snapshot, self.pane_project.as_deref(), now);
+        let active = self.active_task();
+        let keys = |action: &dyn gpui::Action| {
+            self.tabs
+                .get(self.active_tab)
+                .and_then(|tab| {
+                    window
+                        .bindings_for_action_in(action, &tab.active.focus_handle(cx))
+                        .first()
+                        .map(shortcut_text)
+                })
+                .map(|s| format!(" ({s})"))
+                .unwrap_or_default()
+        };
+        let hint = format!(
+            "Click for the task list{} \u{00B7} add a task{}",
+            keys(&ToggleTaskPanel),
+            keys(&AddTask)
+        );
+        let sync = crate::tasks::sync_text(&self.sync_state, snapshot.unsynced, now);
+        let tooltip = crate::tasks::TasksTooltip::build(&scope, active, sync, hint.into(), t);
+        // Green: synced; yellow: changes to send; blue: syncing; red: failed.
+        let sync_color = match &self.sync_state {
+            SyncState::Off => None,
+            SyncState::Syncing => Some(t.ansi[4]),
+            SyncState::Failed { .. } => Some(t.ansi[1]),
+            SyncState::Synced(_) if snapshot.unsynced > 0 => Some(t.ansi[3]),
+            SyncState::Synced(_) => Some(t.ansi[2]),
+        };
+        let dot = |color: lohtty_theme::Rgb| {
+            div()
+                .absolute()
+                .size(px(6.0))
+                .rounded_full()
+                .bg(to_rgba(color))
+        };
+        // The Windows icon fonts have a checklist (E9D5); elsewhere a ballot
+        // box with a check.
+        let (glyph, font, size) = if cfg!(windows) {
+            ("\u{E9D5}", Some(caption_icon_font(window)), px(14.0))
+        } else {
+            ("\u{2611}", None, px(15.0))
+        };
+        Some(
+            div()
+                .id("tasks-button")
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(TOOL_BUTTON_WIDTH))
+                .h_full()
+                .text_size(size)
+                .when_some(font, |el, font| el.font_family(font))
+                .text_color(if active.is_some() {
+                    to_rgba(t.ansi[2])
+                } else {
+                    color
+                })
+                .hover(|s| s.bg(hover))
+                .tooltip(tooltip)
+                .child(glyph)
+                .when(scope.overdue > 0, |el| {
+                    el.child(dot(t.ansi[1]).top(px(8.0)).right(px(8.0)))
+                })
+                .children(sync_color.map(|c| dot(c).bottom(px(8.0)).right(px(8.0))))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_task_panel(&ToggleTaskPanel, window, cx)
+                }))
+                .into_any_element(),
         )
     }
 
@@ -1004,6 +1094,13 @@ impl Render for Workspace {
                     .on_action(cx.listener(Self::split_down))
                     .on_action(cx.listener(Self::close_pane))
                     .on_action(cx.listener(Self::toggle_pane_zoom))
+                    .on_action(cx.listener(Self::add_task))
+                    .on_action(cx.listener(Self::toggle_task_panel))
+                    .on_action(cx.listener(Self::sync_tasks))
+                    .on_action(cx.listener(Self::set_task_sync_secret))
+                    .on_action(cx.listener(Self::stop_task))
+                    .on_action(cx.listener(Self::complete_task))
+                    .on_action(cx.listener(Self::undo_task_change))
                     .on_action(cx.listener(|this, _: &FocusLeft, w, cx| {
                         this.focus_direction(Direction::Left, w, cx)
                     }))
@@ -1067,7 +1164,10 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .bg(self.translucent(to_rgba(theme.background)))
-                    .child(body)
+                    .flex()
+                    .flex_row()
+                    .child(div().flex_1().min_w_0().h_full().child(body))
+                    .children(self.task_panel.as_ref().map(|(panel, _)| panel.clone()))
                     // The settings dialog covers the panes but not the title
                     // bar, so the window can still be moved or closed.
                     .children(self.settings.as_ref().map(|(dialog, _)| {
@@ -1140,6 +1240,49 @@ impl Render for Workspace {
                                 }),
                             )
                             .child(palette.clone())
+                    }))
+                    .children(self.secret_prompt.as_ref().map(|(prompt, _)| {
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pt(px(48.0))
+                            .occlude()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.secret_prompt = None;
+                                    this.focus_active_pane(window, cx);
+                                }),
+                            )
+                            .child(prompt.clone())
+                    }))
+                    // Quick add, placed like the palette.
+                    .children(self.quick_add.as_ref().map(|(quick_add, _)| {
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pt(px(48.0))
+                            .occlude()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.quick_add = None;
+                                    this.focus_active_pane(window, cx);
+                                }),
+                            )
+                            .child(quick_add.clone())
                     })),
             );
         self.decorate(content, window)
