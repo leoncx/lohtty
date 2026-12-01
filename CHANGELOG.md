@@ -11,6 +11,8 @@ version and changelog section, and uses that section as the release notes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
 ### Added
 
 - Tasks, in Taskwarrior's format and without Taskwarrior installed (it
@@ -24,10 +26,15 @@ version and changelog section, and uses that section as the release notes.
   delete and undo.
 - Task sync with a taskchampion-sync-server or through a folder, using
   Taskwarrior's settings when lohtty has none and works on Taskwarrior's
-  database; the secret is kept in the
-  system's credential store. A dot under the task icon shows the sync state.
+  database; the secret is kept in the system's credential store. A dot under
+  the task icon shows the sync state.
 - Changes another program (`task`) makes to the task database show up at
   once.
+
+### Fixed
+
+- On macOS, Cmd+V pastes in the text fields (search, command palette,
+  settings); only Ctrl+V did.
 
 ## [0.4.0] - 2026-11-19
 
