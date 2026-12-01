@@ -8,7 +8,8 @@ use gpui::{
 };
 use lohtty_tasks::chrono::{DateTime, Local, Timelike, Utc};
 use lohtty_tasks::{
-    Changes, Filter, ParseError, Priority, Snapshot, Status, TaskItem, dates, parse_changes,
+    Changes, Filter, ParseError, Priority, Snapshot, Status, SyncState, TaskItem, dates,
+    parse_changes,
 };
 use lohtty_theme::Theme;
 
@@ -91,6 +92,23 @@ pub fn elapsed(start: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
+/// How syncing goes, in words; `None` when there's no sync.
+pub fn sync_text(state: &SyncState, unsynced: usize, now: DateTime<Utc>) -> Option<String> {
+    let pending = match unsynced {
+        0 => String::new(),
+        1 => " \u{00B7} 1 change to send".to_owned(),
+        n => format!(" \u{00B7} {n} changes to send"),
+    };
+    Some(match state {
+        SyncState::Off => return None,
+        SyncState::Syncing => "Syncing\u{2026}".to_owned(),
+        SyncState::Synced(at) => format!("Synced {} ago{pending}", elapsed(*at, now)),
+        SyncState::Failed { error, at } => {
+            format!("Sync failed {} ago: {error}{pending}", elapsed(*at, now))
+        }
+    })
+}
+
 /// A date as the user reads it: `Fri 4 Dec`, with the time unless it's
 /// midnight.
 fn local_date(date: DateTime<Utc>) -> String {
@@ -149,6 +167,7 @@ pub struct TasksTooltip {
     rows: Vec<TooltipRow>,
     more: usize,
     active: Option<String>,
+    sync: Option<String>,
     hint: SharedString,
     colors: TaskColors,
 }
@@ -167,6 +186,7 @@ impl TasksTooltip {
     pub fn build(
         scope: &Scope<'_>,
         active: Option<&TaskItem>,
+        sync: Option<String>,
         hint: SharedString,
         theme: &Theme,
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
@@ -209,6 +229,7 @@ impl TasksTooltip {
                 rows: rows.clone(),
                 more,
                 active: active.clone(),
+                sync: sync.clone(),
                 hint: hint.clone(),
                 colors,
             })
@@ -289,6 +310,11 @@ impl Render for TasksTooltip {
             .when(self.rows.is_empty(), |el| {
                 el.child(div().text_color(c.muted).child("Nothing pending"))
             })
+            .children(
+                self.sync
+                    .clone()
+                    .map(|s| div().text_color(c.muted).child(s)),
+            )
             .child(div().text_color(c.muted).child(self.hint.clone()))
     }
 }
@@ -507,6 +533,94 @@ impl Render for QuickAdd {
     }
 }
 
+// --- Sync secret ----------------------------------------------------------------
+
+pub enum SecretEvent {
+    Save(String),
+    Close,
+}
+
+/// Asks for the sync server's encryption secret, shown as dots.
+pub struct SecretPrompt {
+    field: Entity<TextField>,
+    theme: Theme,
+    _subscription: Subscription,
+}
+
+impl EventEmitter<SecretEvent> for SecretPrompt {}
+
+impl SecretPrompt {
+    pub fn new(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let field = cx.new(|cx| {
+            TextField::new("", "The secret every replica uses", field_style(&theme), cx).masked()
+        });
+        let subscription = cx.subscribe_in(&field, window, Self::on_field_event);
+        Self {
+            field,
+            theme,
+            _subscription: subscription,
+        }
+    }
+
+    fn on_field_event(
+        &mut self,
+        _: &Entity<TextField>,
+        event: &TextFieldEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TextFieldEvent::Changed => {}
+            TextFieldEvent::Submit => {
+                let secret = self.field.read(cx).text().to_owned();
+                if !secret.is_empty() {
+                    cx.emit(SecretEvent::Save(secret));
+                }
+            }
+            TextFieldEvent::Cancel => cx.emit(SecretEvent::Close),
+        }
+    }
+}
+
+impl Focusable for SecretPrompt {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.field.focus_handle(cx)
+    }
+}
+
+impl Render for SecretPrompt {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::new(&self.theme);
+        div()
+            .key_context("SecretPrompt")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .occlude()
+            .w(px(480.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.border)
+            .bg(p.panel)
+            .text_color(p.fg)
+            .shadow_lg()
+            .child(
+                div()
+                    .px_1()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child("Task sync secret"),
+            )
+            .child(self.field.clone())
+            .child(div().px_1().text_xs().text_color(p.muted).child(
+                "Saved in the system's credential store, not in the config. \
+                 Enter saves and syncs \u{00B7} Esc cancels",
+            ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +634,29 @@ mod tests {
         assert_eq!(elapsed(t, t + Duration::minutes(65)), "1h05");
         assert_eq!(elapsed(t, t + Duration::hours(51)), "2d3h");
         assert_eq!(elapsed(t, t - Duration::minutes(1)), "0s");
+    }
+
+    #[test]
+    fn sync_words() {
+        let now = Utc::now();
+        let ago = now - Duration::minutes(3);
+        assert_eq!(sync_text(&SyncState::Off, 2, now), None);
+        assert_eq!(
+            sync_text(&SyncState::Synced(ago), 0, now).as_deref(),
+            Some("Synced 3m ago")
+        );
+        assert_eq!(
+            sync_text(&SyncState::Synced(ago), 2, now).as_deref(),
+            Some("Synced 3m ago \u{00B7} 2 changes to send")
+        );
+        let failed = SyncState::Failed {
+            error: "offline".to_owned(),
+            at: ago,
+        };
+        assert_eq!(
+            sync_text(&failed, 1, now).as_deref(),
+            Some("Sync failed 3m ago: offline \u{00B7} 1 change to send")
+        );
     }
 
     #[test]

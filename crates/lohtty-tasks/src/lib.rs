@@ -20,6 +20,7 @@ mod model;
 pub mod parse;
 pub mod project;
 mod store;
+pub mod sync;
 pub mod urgency;
 mod worker;
 
@@ -28,9 +29,10 @@ pub use model::{Annotation, Priority, Status, TaskItem, is_within};
 pub use parse::{Changes, ParseError, edit_line, parse_changes, parse_edit};
 pub use project::{PROJECT_FILE, ProjectNode, project_for_dir, project_tree};
 pub use store::{DB_FILE, Store, TaskError, default_data_dir};
+pub use sync::{SyncSettings, SyncState, SyncTarget};
 pub use taskchampion::Uuid;
 pub use taskchampion::chrono;
-pub use worker::{Command, Snapshot, Update, Worker};
+pub use worker::{Command, Snapshot, Update, Worker, WorkerOptions};
 
 #[cfg(test)]
 mod test_util {

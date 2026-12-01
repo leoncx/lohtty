@@ -580,7 +580,23 @@ impl Workspace {
             keys(&ToggleTaskPanel),
             keys(&AddTask)
         );
-        let tooltip = crate::tasks::TasksTooltip::build(&scope, active, hint.into(), t);
+        let sync = crate::tasks::sync_text(&self.sync_state, snapshot.unsynced, now);
+        let tooltip = crate::tasks::TasksTooltip::build(&scope, active, sync, hint.into(), t);
+        // Green: synced; yellow: changes to send; blue: syncing; red: failed.
+        let sync_dot = match &self.sync_state {
+            SyncState::Off => None,
+            SyncState::Syncing => Some(t.ansi[4]),
+            SyncState::Failed { .. } => Some(t.ansi[1]),
+            SyncState::Synced(_) if snapshot.unsynced > 0 => Some(t.ansi[3]),
+            SyncState::Synced(_) => Some(t.ansi[2]),
+        }
+        .map(|color| {
+            div()
+                .flex_none()
+                .size(px(6.0))
+                .rounded_full()
+                .bg(to_rgba(color))
+        });
 
         let content = match active {
             Some(task) => div()
@@ -650,6 +666,7 @@ impl Workspace {
                 .tooltip(tooltip)
                 .child(content)
                 .children(overdue)
+                .children(sync_dot)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_task_panel(&ToggleTaskPanel, window, cx)
                 }))
@@ -1121,6 +1138,8 @@ impl Render for Workspace {
                     .on_action(cx.listener(Self::toggle_pane_zoom))
                     .on_action(cx.listener(Self::add_task))
                     .on_action(cx.listener(Self::toggle_task_panel))
+                    .on_action(cx.listener(Self::sync_tasks))
+                    .on_action(cx.listener(Self::set_task_sync_secret))
                     .on_action(cx.listener(Self::stop_task))
                     .on_action(cx.listener(Self::complete_task))
                     .on_action(cx.listener(Self::undo_task_change))
@@ -1263,6 +1282,27 @@ impl Render for Workspace {
                                 }),
                             )
                             .child(palette.clone())
+                    }))
+                    .children(self.secret_prompt.as_ref().map(|(prompt, _)| {
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pt(px(48.0))
+                            .occlude()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.secret_prompt = None;
+                                    this.focus_active_pane(window, cx);
+                                }),
+                            )
+                            .child(prompt.clone())
                     }))
                     // Quick add, placed like the palette.
                     .children(self.quick_add.as_ref().map(|(quick_add, _)| {

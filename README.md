@@ -233,6 +233,13 @@ refresh = 120              # seconds between two checks of Claude's usage (60 at
 enabled = true             # tasks on the title bar and quick add
 # data_dir = 'D:\tasks'    # default: Taskwarrior 3's database if there is one, else lohtty's
 
+[tasks.sync]               # unset: Taskwarrior's sync settings (taskrc), if any
+# server = 'https://tw.example.org'   # a taskchampion-sync-server
+# client_id = '…'          # a UUID; the same on every machine
+# folder = 'D:\sync\tasks' # or sync through a folder instead
+interval = 300             # seconds between syncs; 0: at start, after changes and on demand
+taskrc = true              # use Taskwarrior's settings when none are set here
+
 [recording]
 # dir = 'D:\casts'         # default: lohtty in your Videos folder
 format = 3                 # asciicast version; 2 for older players
@@ -438,6 +445,21 @@ added in either show in both.
   uses it when the line names no `project:`.
 - **Command palette:** stop or complete the started task, undo the last
   change.
+
+**Sync.** Tasks sync with a
+[taskchampion-sync-server](https://github.com/GothenburgBitFactory/taskchampion-sync-server),
+the server Taskwarrior 3 uses, or through a folder, set in `[tasks.sync]`.
+Without settings there, lohtty uses Taskwarrior's (`sync.server.url`,
+`sync.server.client_id`, `sync.local.server_dir` in `.taskrc`), so a machine
+already syncing with Taskwarrior syncs here too. The server's encryption
+secret goes in the system's credential store (Keychain, Windows Credential
+Manager, Secret Service): **Set the task sync secret** in the command palette.
+It can also come from `$LOHTTY_TASKS_SYNC_SECRET` or `sync.encryption_secret`
+in `.taskrc`. lohtty syncs at start, a few seconds after a change, every
+`interval`, and on demand (**Sync tasks now**, or s in the task list). A dot
+on the title bar shows how it went: green synced, yellow changes to send,
+blue syncing, red failed (hover for the error). Changes `task` makes to the
+same database show up at once.
 
 Dates: `today`, `tomorrow`, `eod`, `eow`, `eom`, weekdays (`fri`), durations
 (`3d`, `2w`, `90min`) and ISO dates (`2027-01-15`, `2027-01-15T09:30`).

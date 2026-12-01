@@ -21,6 +21,11 @@ version and changelog section, and uses that section as the release notes.
 - A task list docked right of the panes (Ctrl+Shift+K, macOS: Cmd+Shift+K):
   projects and their progress, a filter, and keys to start, complete, edit,
   delete and undo.
+- Task sync with a taskchampion-sync-server or through a folder, using
+  Taskwarrior's settings when lohtty has none; the secret is kept in the
+  system's credential store. A dot on the title bar shows the sync state.
+- Changes another program (`task`) makes to the task database show up at
+  once.
 
 ## [0.4.0] - 2026-11-19
 

@@ -1,6 +1,6 @@
 //! A minimal single-line text field: typing (through the platform input
 //! handler, so dead keys and IME work), Backspace, Ctrl+Backspace (clear),
-//! Ctrl+V (paste first line), Enter (submit) and Esc (cancel).
+//! Ctrl+V or Cmd+V (paste first line), Enter (submit) and Esc (cancel).
 
 use std::ops::Range;
 
@@ -36,6 +36,8 @@ pub struct TextField {
     dead_key: bool,
     /// An action held back until Windows resolves the pending dead key.
     deferred: Option<TextFieldEvent>,
+    /// Shows dots instead of the text (secrets).
+    masked: bool,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -54,7 +56,14 @@ impl TextField {
             style,
             dead_key: false,
             deferred: None,
+            masked: false,
         }
+    }
+
+    /// Shows dots instead of the text.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
     }
 
     fn flush_deferred(&mut self, cx: &mut Context<Self>) {
@@ -107,7 +116,7 @@ impl TextField {
                 },
                 cx,
             ),
-            "v" if mods.control && !mods.alt => {
+            "v" if (mods.control || mods.platform) && !mods.alt => {
                 let text = cx.read_from_clipboard().and_then(|i| i.text());
                 if let Some(line) = text.as_deref().and_then(|t| t.lines().next()) {
                     let line = line.to_owned();
@@ -174,7 +183,11 @@ impl Render for TextField {
             .when(self.text.is_empty() && !focused, |el| {
                 el.text_color(s.muted).child(self.placeholder.clone())
             })
-            .child(self.text.clone())
+            .child(if self.masked {
+                "\u{2022}".repeat(self.text.chars().count())
+            } else {
+                self.text.clone()
+            })
             .when(focused, |el| {
                 el.child(div().text_color(s.accent).child("▏"))
             })

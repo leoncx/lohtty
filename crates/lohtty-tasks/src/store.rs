@@ -5,11 +5,12 @@ use std::str::FromStr;
 
 use taskchampion::chrono::{DateTime, Utc};
 use taskchampion::storage::AccessMode;
-use taskchampion::{Operation, Operations, Replica, SqliteStorage, Tag, Task, Uuid};
+use taskchampion::{Operation, Operations, Replica, Server, SqliteStorage, Tag, Task, Uuid};
 use tokio::runtime::Runtime;
 
 use crate::model::{Annotation, Priority, Status, TaskItem};
 use crate::parse::{Changes, ParseError};
+use crate::sync::SyncTarget;
 use crate::urgency;
 
 /// The database file TaskChampion keeps in its data directory.
@@ -78,7 +79,10 @@ impl Store {
     /// Opens the database in `dir`, creating both if needed.
     pub fn open(dir: &Path) -> Result<Store> {
         std::fs::create_dir_all(dir)?;
-        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        // I/O and timers: sync talks HTTP.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         let storage = runtime.block_on(SqliteStorage::new(dir, AccessMode::ReadWrite, true))?;
         let mut replica = Replica::new(storage);
         // Short ids for pending tasks only, from 1, as Taskwarrior numbers them.
@@ -172,6 +176,18 @@ impl Store {
         Ok(self
             .runtime
             .block_on(self.replica.commit_reversed_operations(ops))?)
+    }
+
+    /// Connects to a sync target (no request is made yet).
+    pub fn connect(&mut self, target: &SyncTarget) -> Result<Box<dyn Server>> {
+        Ok(self
+            .runtime
+            .block_on(target.server_config().into_server())?)
+    }
+
+    /// Sends local changes to the server and applies the others' changes.
+    pub fn sync(&mut self, server: &mut Box<dyn Server>) -> Result<()> {
+        Ok(self.runtime.block_on(self.replica.sync(server, false))?)
     }
 
     /// Changes not yet sent to a sync server.
@@ -359,6 +375,29 @@ mod tests {
             .unwrap();
         let mut store = Store::open(dir.path()).unwrap();
         assert_eq!(find(&mut store, uuid).id, Some(1));
+    }
+
+    #[test]
+    fn two_replicas_sync_through_a_folder() {
+        let server = tempfile::tempdir().unwrap();
+        let target = SyncTarget::Folder(server.path().to_owned());
+        let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut a = Store::open(a_dir.path()).unwrap();
+        let mut b = Store::open(b_dir.path()).unwrap();
+        let mut a_server = a.connect(&target).unwrap();
+        let mut b_server = b.connect(&target).unwrap();
+
+        let uuid = a.add(&changes("from a +x")).unwrap();
+        assert!(a.unsynced().unwrap() > 0);
+        a.sync(&mut a_server).unwrap();
+        assert_eq!(a.unsynced().unwrap(), 0);
+        b.sync(&mut b_server).unwrap();
+        assert_eq!(find(&mut b, uuid).description, "from a");
+
+        b.done(uuid).unwrap();
+        b.sync(&mut b_server).unwrap();
+        a.sync(&mut a_server).unwrap();
+        assert_eq!(find(&mut a, uuid).status, Status::Completed);
     }
 
     #[test]

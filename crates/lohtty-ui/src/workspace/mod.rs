@@ -14,7 +14,7 @@ use gpui::{
     Subscription, Task, Window, actions,
 };
 use lohtty_config::{Config, ConfigWatcher, MIN_USAGE_REFRESH, TasksConfig, UsageConfig};
-use lohtty_tasks::{Snapshot, TaskItem, Uuid};
+use lohtty_tasks::{Snapshot, SyncState, TaskItem, Uuid};
 use lohtty_term::notify::Notification;
 use lohtty_term::status::{Kind, Shown, State};
 use lohtty_theme::Theme;
@@ -25,7 +25,7 @@ use crate::notifier::{self, Notifier, TaskbarProgress};
 use crate::pane_tree::{Axis, Direction, PaneTree, Removed, SplitId};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use crate::task_panel::{PanelEvent, TaskPanel};
-use crate::tasks::{QuickAdd, QuickAddEvent};
+use crate::tasks::{QuickAdd, QuickAddEvent, SecretEvent, SecretPrompt};
 use crate::terminal_view::{TerminalEvent, spawn_session};
 use crate::usage_meter::UsageBoard;
 use crate::{TerminalView, load_theme, window_background};
@@ -61,6 +61,8 @@ actions!(
         StopTask,
         CompleteTask,
         UndoTaskChange,
+        SyncTasks,
+        SetTaskSyncSecret,
     ]
 );
 
@@ -118,6 +120,8 @@ fn palette_commands(recording: bool) -> Vec<(&'static str, Box<dyn gpui::Action>
         ("Stop the started task", Box::new(StopTask)),
         ("Complete the started task", Box::new(CompleteTask)),
         ("Undo the last task change", Box::new(UndoTaskChange)),
+        ("Sync tasks now", Box::new(SyncTasks)),
+        ("Set the task sync secret", Box::new(SetTaskSyncSecret)),
         ("Settings", Box::new(OpenSettings)),
     ]
 }
@@ -304,6 +308,11 @@ pub struct Workspace {
     quick_add: Option<(Entity<QuickAdd>, Subscription)>,
     /// The task list, docked right of the panes.
     task_panel: Option<(Entity<TaskPanel>, Subscription)>,
+    sync_state: SyncState,
+    /// A sync was asked for: say how it went.
+    sync_requested: bool,
+    /// The open sync secret prompt.
+    secret_prompt: Option<(Entity<SecretPrompt>, Subscription)>,
     _watcher: Option<ConfigWatcher>,
     _reload: Task<()>,
     _notification_clicks: Task<()>,
@@ -430,6 +439,9 @@ impl Workspace {
             task_clock: None,
             quick_add: None,
             task_panel: None,
+            sync_state: SyncState::Off,
+            sync_requested: false,
+            secret_prompt: None,
             _watcher: watcher,
             _reload: reload,
             _notification_clicks: notification_clicks,
@@ -997,6 +1009,7 @@ impl Workspace {
             self.task_worker = spawn_task_worker(&config.tasks, &self.task_tx);
             self.tasks = None;
             self.task_clock = None;
+            self.sync_state = SyncState::Off;
             if self.task_worker.is_none() {
                 self.task_panel = None;
             }
@@ -1062,12 +1075,104 @@ impl Workspace {
                 self.run_task_clock(cx);
             }
             lohtty_tasks::Update::Added(uuid) => self.task_added = Some(uuid),
+            lohtty_tasks::Update::Sync(state) => self.on_sync_state(state, cx),
             lohtty_tasks::Update::Failed(e) => {
                 tracing::warn!("tasks: {e}");
                 self.show_notice(format!("Tasks: {e}"), true, cx);
             }
         }
         cx.notify();
+    }
+
+    fn on_sync_state(&mut self, state: SyncState, cx: &mut Context<Self>) {
+        match &state {
+            SyncState::Synced(_) if self.sync_requested => {
+                self.sync_requested = false;
+                self.show_notice("Tasks synced".to_owned(), false, cx);
+            }
+            // Said once, not at every retry.
+            SyncState::Failed { error, .. }
+                if self.sync_requested
+                    || !matches!(&self.sync_state, SyncState::Failed { error: e, .. } if e == error) =>
+            {
+                self.sync_requested = false;
+                self.show_notice(format!("Task sync failed: {error}"), true, cx);
+            }
+            SyncState::Off if self.sync_requested => {
+                self.sync_requested = false;
+                self.show_notice(
+                    "Task sync isn't set up: [tasks.sync] in the config, or Taskwarrior's"
+                        .to_owned(),
+                    true,
+                    cx,
+                );
+            }
+            _ => {}
+        }
+        if let Some((panel, _)) = &self.task_panel {
+            let state = state.clone();
+            panel.update(cx, |panel, cx| panel.set_sync(state, cx));
+        }
+        self.sync_state = state;
+    }
+
+    fn sync_tasks(&mut self, _: &SyncTasks, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.task_worker.is_some() {
+            self.sync_requested = true;
+        }
+        self.send_task_command(lohtty_tasks::Command::Sync, cx);
+    }
+
+    fn set_task_sync_secret(
+        &mut self,
+        _: &SetTaskSyncSecret,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((prompt, _)) = &self.secret_prompt {
+            window.focus(&prompt.focus_handle(cx));
+            return;
+        }
+        let theme = self.theme.clone();
+        let prompt = cx.new(|cx| SecretPrompt::new(theme, window, cx));
+        let subscription = cx.subscribe_in(&prompt, window, Self::on_secret_event);
+        window.focus(&prompt.focus_handle(cx));
+        self.secret_prompt = Some((prompt, subscription));
+        cx.notify();
+    }
+
+    fn on_secret_event(
+        &mut self,
+        _: &Entity<SecretPrompt>,
+        event: &SecretEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.secret_prompt = None;
+        self.focus_active_pane(window, cx);
+        let SecretEvent::Save(secret) = event else {
+            return;
+        };
+        // The credential store may ask the user (a system dialog): not on
+        // the UI thread.
+        let secret = secret.clone();
+        let saving = cx
+            .background_executor()
+            .spawn(async move { lohtty_tasks::sync::save_secret(&secret) });
+        cx.spawn(async move |this, cx| {
+            let result = saving.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.show_notice("Sync secret saved; syncing".to_owned(), false, cx);
+                    if this.task_worker.is_some() {
+                        this.sync_requested = true;
+                        this.send_task_command(lohtty_tasks::Command::Sync, cx);
+                    }
+                }
+                Err(e) => this.show_notice(format!("Can't save the sync secret: {e}"), true, cx),
+            });
+        })
+        .detach();
     }
 
     /// Looks up the active pane's project when its directory changed, or
@@ -1184,7 +1289,12 @@ impl Workspace {
             self.pane_project.clone(),
             self.theme.clone(),
         );
-        let panel = cx.new(|cx| TaskPanel::new(snapshot, project, theme, window, cx));
+        let sync = self.sync_state.clone();
+        let panel = cx.new(|cx| {
+            let mut panel = TaskPanel::new(snapshot, project, theme, window, cx);
+            panel.set_sync(sync, cx);
+            panel
+        });
         let subscription = cx.subscribe_in(&panel, window, Self::on_panel_event);
         window.focus(&panel.focus_handle(cx));
         self.task_panel = Some((panel, subscription));
@@ -1214,6 +1324,10 @@ impl Workspace {
                         named(uuid).map(|d| format!("Deleted: {d} (u undoes)"))
                     }
                     lohtty_tasks::Command::Undo => Some("Undid the last task change".to_owned()),
+                    lohtty_tasks::Command::Sync => {
+                        self.sync_requested = true;
+                        None
+                    }
                     _ => None,
                 };
                 self.send_task_command(command.clone(), cx);
@@ -1304,8 +1418,20 @@ fn spawn_task_worker(
         return None;
     };
     tracing::info!("tasks in {}", dir.display());
+    let sync = &tasks.sync;
+    let options = lohtty_tasks::WorkerOptions {
+        sync: lohtty_tasks::SyncSettings {
+            server: sync.server.clone().filter(|s| !s.is_empty()),
+            client_id: sync.client_id.clone(),
+            folder: sync.folder.clone(),
+            secret: None,
+        },
+        use_taskrc: sync.taskrc,
+        sync_interval: Duration::from_secs(sync.interval),
+        ..lohtty_tasks::WorkerOptions::new(dir)
+    };
     let tx = tx.clone();
-    lohtty_tasks::Worker::spawn(dir, move |update| {
+    lohtty_tasks::Worker::spawn(options, move |update| {
         let _ = tx.try_send(update);
     })
     .inspect_err(|e| tracing::warn!("tasks disabled: {e}"))

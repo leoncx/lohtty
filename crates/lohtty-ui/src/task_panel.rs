@@ -2,7 +2,7 @@
 //! their progress, a filter, and the tasks, driven from the keyboard.
 //!
 //! Keys on the list: Up/Down (or j/k) move, Enter starts or stops, d
-//! completes, x deletes, e edits, a adds, u undoes, / filters, Esc goes back
+//! completes, x deletes, e edits, a adds, u undoes, s syncs, / filters, Esc goes back
 //! to the terminal.
 
 use std::sync::Arc;
@@ -13,13 +13,13 @@ use gpui::{
 };
 use lohtty_tasks::chrono::{Local, Utc};
 use lohtty_tasks::{
-    Command, Filter, ParseError, ProjectNode, Snapshot, TaskItem, Uuid, dates, edit_line,
-    parse_edit, project_tree,
+    Command, Filter, ParseError, ProjectNode, Snapshot, SyncState, TaskItem, Uuid, dates,
+    edit_line, parse_edit, project_tree,
 };
 use lohtty_theme::Theme;
 
 use crate::settings::{Palette, field_style};
-use crate::tasks::{TaskColors, elapsed};
+use crate::tasks::{TaskColors, elapsed, sync_text};
 use crate::text_field::{TextField, TextFieldEvent};
 
 /// Width of the panel, in pixels.
@@ -60,6 +60,7 @@ pub struct TaskPanel {
     /// Kept by uuid, so it stays on its task when the list changes.
     selected: Option<Uuid>,
     editing: Option<Editing>,
+    sync: SyncState,
     scroll: ScrollHandle,
     theme: Theme,
     _subscription: Subscription,
@@ -96,6 +97,7 @@ impl TaskPanel {
             rows: Vec::new(),
             selected: None,
             editing: None,
+            sync: SyncState::Off,
             scroll: ScrollHandle::new(),
             theme,
             _subscription: subscription,
@@ -122,6 +124,11 @@ impl TaskPanel {
             self.project = self.pane_project.clone();
             self.update_rows(cx);
         }
+    }
+
+    pub fn set_sync(&mut self, state: SyncState, cx: &mut Context<Self>) {
+        self.sync = state;
+        cx.notify();
     }
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -307,6 +314,7 @@ impl TaskPanel {
             "e" => self.start_edit(window, cx),
             "a" => cx.emit(PanelEvent::AddTask),
             "u" => cx.emit(PanelEvent::Command(Command::Undo)),
+            "s" => cx.emit(PanelEvent::Command(Command::Sync)),
             "/" => window.focus(&self.filter_field.focus_handle(cx)),
             "escape" => cx.emit(PanelEvent::FocusTerminal),
             _ => return,
@@ -566,6 +574,26 @@ impl Render for TaskPanel {
         let empty = rows.is_empty();
         let filter_error = self.filter.as_ref().err().map(ToString::to_string);
         let loading = self.snapshot.is_none();
+        let unsynced = self.snapshot.as_ref().map_or(0, |s| s.unsynced);
+        let sync = sync_text(&self.sync, unsynced, Utc::now()).map(|text| {
+            let failed = matches!(self.sync, SyncState::Failed { .. });
+            div()
+                .id("sync-tasks")
+                .flex()
+                .flex_row()
+                .gap_1()
+                .min_w_0()
+                .px_1()
+                .rounded_sm()
+                .text_xs()
+                .text_color(if failed { p.error } else { p.muted })
+                .hover(|s| s.bg(p.hover))
+                .child(div().flex_none().child("\u{27F3}"))
+                .child(div().min_w_0().truncate().child(text))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(PanelEvent::Command(Command::Sync));
+                }))
+        });
 
         div()
             .key_context("TaskPanel")
@@ -632,6 +660,7 @@ impl Render for TaskPanel {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::Close))),
                     ),
             )
+            .children(sync)
             .child(self.render_tree(cx))
             .child(self.filter_field.clone())
             .children(
@@ -660,7 +689,7 @@ impl Render for TaskPanel {
                     .text_xs()
                     .text_color(p.muted)
                     .child(if focused {
-                        "\u{23CE} start/stop \u{00B7} d done \u{00B7} e edit \u{00B7} a add \u{00B7} x delete \u{00B7} u undo \u{00B7} / filter \u{00B7} Esc terminal"
+                        "\u{23CE} start/stop \u{00B7} d done \u{00B7} e edit \u{00B7} a add \u{00B7} x delete \u{00B7} u undo \u{00B7} s sync \u{00B7} / filter \u{00B7} Esc terminal"
                     } else {
                         "Click a task, or press the shortcut again, to use the keys"
                     }),
