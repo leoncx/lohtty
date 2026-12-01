@@ -25,6 +25,8 @@ const CAPTION_BUTTON_WIDTH: f32 = 46.0;
 const TOOL_BUTTON_WIDTH: f32 = 36.0;
 const USAGE_BUTTON_WIDTH: f32 = 30.0;
 const NEW_TAB_WIDTH: f32 = 36.0;
+/// Widest the tasks chip gets (its text is cut beyond).
+const TASK_CHIP_MAX_WIDTH: f32 = 240.0;
 /// Empty space kept right of the tabs, to drag the window by (custom title bar).
 const DRAG_GAP: f32 = 32.0;
 /// Room left for the macOS traffic lights at the start of the tab bar.
@@ -355,6 +357,11 @@ impl Workspace {
                 0.0
             } + self.tool_buttons() as f32 * TOOL_BUTTON_WIDTH
                 + self.usage.entries().len() as f32 * USAGE_BUTTON_WIDTH
+                + if self.tasks.is_some() {
+                    TASK_CHIP_MAX_WIDTH
+                } else {
+                    0.0
+                }
                 + 8.0;
             let centered = bar - 2.0 * left.max(right) - 40.0;
             if centered >= 160.0 {
@@ -427,6 +434,7 @@ impl Workspace {
                         .child(self.drag_area(div().flex_1(), cx))
                     }),
             )
+            .children(self.render_task_chip(window, cx))
             .child(self.render_usage(cx))
             .child(self.inert_while_settings(self.render_split_buttons(cx)))
             .child(self.render_settings_button(window, cx))
@@ -539,6 +547,105 @@ impl Workspace {
                             }
                         }))
                 }),
+        )
+    }
+
+    /// The tasks chip: the started task and its timer, else the pane's
+    /// project (or all tasks) and how many are pending. The tooltip lists
+    /// the most urgent; a click opens quick add.
+    fn render_task_chip(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let snapshot = self.tasks.as_deref()?;
+        let t = &self.theme;
+        let hover = to_rgba(mix(t.background, t.foreground, 0.12));
+        let fg = to_rgba(mix(t.foreground, t.background, 0.1));
+        let muted = to_rgba(mix(t.foreground, t.background, 0.45));
+        let now = lohtty_tasks::chrono::Utc::now();
+        let project = self.pane_project.as_deref();
+        let scope = crate::tasks::scope(snapshot, project, now);
+        let active = self.active_task();
+        let shortcut = self
+            .tabs
+            .get(self.active_tab)
+            .and_then(|tab| {
+                window
+                    .bindings_for_action_in(&AddTask, &tab.active.focus_handle(cx))
+                    .first()
+                    .map(shortcut_text)
+            })
+            .map(|s| format!("Click to add a task ({s})"))
+            .unwrap_or_else(|| "Click to add a task".to_owned());
+        let tooltip = crate::tasks::TasksTooltip::build(&scope, active, shortcut.into(), t);
+
+        let content = match active {
+            Some(task) => div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(to_rgba(t.ansi[2]))
+                        .child("\u{25B6}"),
+                )
+                .child(
+                    div().flex_none().text_color(muted).child(
+                        task.start
+                            .map(|s| crate::tasks::elapsed(s, now))
+                            .unwrap_or_default(),
+                    ),
+                )
+                .child(div().min_w_0().truncate().child(task.description.clone())),
+            None => div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(div().flex_none().text_color(muted).child("\u{2713}"))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(project.unwrap_or("Tasks").to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(muted)
+                        .child(scope.tasks.len().to_string()),
+                ),
+        };
+        let overdue = (scope.overdue > 0).then(|| {
+            div()
+                .flex_none()
+                .px_1()
+                .rounded_sm()
+                .text_xs()
+                .bg(to_rgba(t.ansi[1]))
+                .text_color(to_rgba(t.background))
+                .child(scope.overdue.to_string())
+        });
+        Some(
+            div()
+                .id("tasks-chip")
+                .flex()
+                .flex_row()
+                .flex_shrink()
+                .min_w_0()
+                .max_w(px(TASK_CHIP_MAX_WIDTH))
+                .items_center()
+                .gap_1()
+                .px_2()
+                .h_full()
+                .text_color(fg)
+                .hover(|s| s.bg(hover))
+                .tooltip(tooltip)
+                .child(content)
+                .children(overdue)
+                .on_click(cx.listener(|this, _, window, cx| this.add_task(&AddTask, window, cx)))
+                .into_any_element(),
         )
     }
 
@@ -1004,6 +1111,10 @@ impl Render for Workspace {
                     .on_action(cx.listener(Self::split_down))
                     .on_action(cx.listener(Self::close_pane))
                     .on_action(cx.listener(Self::toggle_pane_zoom))
+                    .on_action(cx.listener(Self::add_task))
+                    .on_action(cx.listener(Self::stop_task))
+                    .on_action(cx.listener(Self::complete_task))
+                    .on_action(cx.listener(Self::undo_task_change))
                     .on_action(cx.listener(|this, _: &FocusLeft, w, cx| {
                         this.focus_direction(Direction::Left, w, cx)
                     }))
@@ -1140,6 +1251,28 @@ impl Render for Workspace {
                                 }),
                             )
                             .child(palette.clone())
+                    }))
+                    // Quick add, placed like the palette.
+                    .children(self.quick_add.as_ref().map(|(quick_add, _)| {
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pt(px(48.0))
+                            .occlude()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.quick_add = None;
+                                    this.focus_active_pane(window, cx);
+                                }),
+                            )
+                            .child(quick_add.clone())
                     })),
             );
         self.decorate(content, window)

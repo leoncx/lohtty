@@ -21,7 +21,11 @@ const REFRESH_EVERY: Duration = Duration::from_secs(5 * 60);
 pub enum Command {
     /// Re-read the tasks now.
     Refresh,
-    Add(Changes),
+    /// Adds a task, and starts it if `start`.
+    Add {
+        changes: Changes,
+        start: bool,
+    },
     Modify(Uuid, Changes),
     Start(Uuid),
     Stop(Uuid),
@@ -123,7 +127,13 @@ fn run(dir: PathBuf, messages: mpsc::Receiver<Message>, mut on_update: impl FnMu
 fn execute(store: &mut Store, command: Command) -> Result<Option<Uuid>, TaskError> {
     match command {
         Command::Refresh => {}
-        Command::Add(changes) => return store.add(&changes).map(Some),
+        Command::Add { changes, start } => {
+            let uuid = store.add(&changes)?;
+            if start {
+                store.start(uuid)?;
+            }
+            return Ok(Some(uuid));
+        }
         Command::Modify(uuid, changes) => store.modify(uuid, &changes)?,
         Command::Start(uuid) => store.start(uuid)?,
         Command::Stop(uuid) => store.stop(uuid)?,
@@ -166,7 +176,10 @@ mod tests {
         assert!(first.tasks.is_empty());
 
         let changes = parse_changes("hello +x", &Local::now()).unwrap();
-        worker.send(Command::Add(changes));
+        worker.send(Command::Add {
+            changes,
+            start: true,
+        });
         let Update::Added(uuid) = next() else {
             panic!("expected Added");
         };
@@ -175,6 +188,7 @@ mod tests {
         };
         assert_eq!(snap.tasks.len(), 1);
         assert_eq!(snap.tasks[0].uuid, uuid);
+        assert!(snap.tasks[0].is_active());
 
         worker.send(Command::Done(Uuid::new_v4()));
         assert!(matches!(next(), Update::Failed(TaskError::NotFound(_))));

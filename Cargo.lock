@@ -3243,6 +3243,7 @@ dependencies = [
  "gpui",
  "image",
  "lohtty-config",
+ "lohtty-tasks",
  "lohtty-term",
  "lohtty-theme",
  "lohtty-usage",

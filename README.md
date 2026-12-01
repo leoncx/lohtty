@@ -28,6 +28,7 @@ Written in Rust with [gpui](https://gpui.rs) and
 - [Shell integration](#shell-integration)
 - [Recording (asciinema)](#recording-asciinema)
 - [Coding agents](#coding-agents)
+- [Tasks](#tasks)
 - [Keyboard shortcuts and mouse](#keyboard-shortcuts-and-mouse)
 - [Troubleshooting](#troubleshooting)
 - [Project status](#project-status)
@@ -228,6 +229,10 @@ claude = true              # Claude's limits on the title bar (needs Claude Code
 codex = true               # Codex's limits (from its session logs)
 refresh = 120              # seconds between two checks of Claude's usage (60 at least)
 
+[tasks]
+enabled = true             # tasks on the title bar and quick add
+# data_dir = 'D:\tasks'    # default: Taskwarrior 3's database if there is one, else lohtty's
+
 [recording]
 # dir = 'D:\casts'         # default: lohtty in your Videos folder
 format = 3                 # asciicast version; 2 for older players
@@ -405,6 +410,31 @@ Windows Terminal does, so programs that read console key events (Codex) see
 the Shift. Programs that use neither still get a plain Enter: use Ctrl+J, or
 `\` then Enter, in Claude Code.
 
+## Tasks
+
+lohtty keeps a task list in Taskwarrior's format, without Taskwarrior
+installed: it links [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion),
+Taskwarrior 3's storage engine, so it works on Windows too. If Taskwarrior 3
+is installed (`$TASKDATA` or `~/.task`), lohtty uses the same database: tasks
+added in either show in both.
+
+- **Title bar:** the started task and how long it has run; otherwise the
+  pane's project and its pending count, with overdue tasks in red. Hover for
+  the most urgent tasks (sorted by Taskwarrior's urgency); click to add one.
+- **Quick add** (Ctrl+Shift+A, macOS: Cmd+Shift+A) takes a line in
+  Taskwarrior's syntax, `Fix tab drag +ui pri:H due:fri`, and shows how it
+  reads as you type. Enter adds the task, Shift+Enter adds and starts it.
+  Text selected in the terminal is filled in.
+- **Project of a pane:** the first line of the nearest `.taskproject` file
+  above the shell's directory, else the git repository's name. Quick add
+  uses it when the line names no `project:`.
+- **Command palette:** stop or complete the started task, undo the last
+  change.
+
+Dates: `today`, `tomorrow`, `eod`, `eow`, `eom`, weekdays (`fri`), durations
+(`3d`, `2w`, `90min`) and ISO dates (`2027-01-15`, `2027-01-15T09:30`).
+Recurrence, dependencies and Taskwarrior's hooks aren't supported yet.
+
 ## Keyboard shortcuts and mouse
 
 The Windows and Linux shortcuts. On macOS, Cmd replaces Ctrl+Shift for copy,
@@ -429,6 +459,7 @@ paste, search and tabs. The command palette (Ctrl+Shift+P) lists them all.
 | Move focus between panes | Alt+Arrow, or Ctrl+Alt+Arrow (macOS: Cmd+Option+Arrow) |
 | Zoom the pane (fill the tab) / show all panes | Ctrl+Shift+Z (macOS: Cmd+Shift+Enter) |
 | Close pane | Ctrl+Shift+W |
+| Add a task | Ctrl+Shift+A (macOS: Cmd+Shift+A) |
 | Settings | Ctrl+, (macOS: Cmd+,) |
 | Word left / right, delete the next word (macOS, in the shell) | Option+Left / Option+Right, Option+Fn+Delete |
 

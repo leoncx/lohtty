@@ -11,7 +11,7 @@ use super::{NextPrompt, PreviousPrompt, SelectLastOutput, TerminalView};
 
 impl TerminalView {
     /// The selected text, without shell integration marks.
-    pub(super) fn selection_text(&self) -> Option<String> {
+    pub(crate) fn selection_text(&self) -> Option<String> {
         let text = self.session.term().lock().selection_to_string()?;
         Some(prompt::strip(&text)).filter(|t| !t.is_empty())
     }

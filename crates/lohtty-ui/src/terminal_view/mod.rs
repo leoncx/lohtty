@@ -185,6 +185,9 @@ pub struct TerminalView {
     /// The shell's working directory, shown as the title while the shell is
     /// at its prompt (see [`TerminalView::check_shell_dir`]).
     shell_dir: Option<String>,
+    /// The shell's directory when last seen at its prompt; kept while a
+    /// program runs (an agent works in the directory it started in).
+    last_dir: Option<PathBuf>,
     shell_dir_check_pending: bool,
     theme: Theme,
     font: FontConfig,
@@ -314,6 +317,7 @@ impl TerminalView {
             title: default_title.clone(),
             default_title,
             shell_dir: None,
+            last_dir: None,
             shell_dir_check_pending: false,
             theme,
             font: config.font.clone(),
@@ -415,14 +419,22 @@ impl TerminalView {
         let probe = self.session.probe();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHELL_DIR_CHECK_DELAY).await;
-            let dir = cx
+            let path = cx
                 .background_executor()
-                .spawn(async move { probe.shell_dir().map(|d| lohtty_term::display_dir(&d)) })
+                .spawn(async move { probe.shell_dir() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.shell_dir_check_pending = false;
-                if this.shell_dir != dir {
-                    this.shell_dir = dir;
+                let dir = path.as_deref().map(lohtty_term::display_dir);
+                let mut changed = this.shell_dir != dir;
+                this.shell_dir = dir;
+                if let Some(path) = path
+                    && this.last_dir.as_ref() != Some(&path)
+                {
+                    this.last_dir = Some(path);
+                    changed = true;
+                }
+                if changed {
                     cx.emit(TerminalEvent::TitleChanged);
                 }
             });
@@ -433,6 +445,12 @@ impl TerminalView {
     /// The shell's working directory, for a new pane to start in.
     pub fn cwd(&self) -> Option<PathBuf> {
         self.session.cwd()
+    }
+
+    /// The shell's directory when it was last at its prompt. Cheap (no
+    /// system call), unlike [`Self::cwd`].
+    pub fn last_dir(&self) -> Option<&std::path::Path> {
+        self.last_dir.as_deref()
     }
 
     fn set_title(&mut self, title: String, cx: &mut Context<Self>) {

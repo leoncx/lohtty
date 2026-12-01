@@ -9,6 +9,7 @@ mod pane_tree;
 mod perf;
 mod search_bar;
 mod settings;
+mod tasks;
 mod terminal_view;
 mod text_field;
 mod tooltip;

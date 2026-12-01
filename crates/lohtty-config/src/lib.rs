@@ -37,6 +37,7 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     pub usage: UsageConfig,
     pub recording: RecordingConfig,
+    pub tasks: TasksConfig,
 }
 
 impl Default for Config {
@@ -52,6 +53,26 @@ impl Default for Config {
             notifications: NotificationsConfig::default(),
             usage: UsageConfig::default(),
             recording: RecordingConfig::default(),
+            tasks: TasksConfig::default(),
+        }
+    }
+}
+
+/// Tasks (Taskwarrior-style), on the title bar and in quick add.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TasksConfig {
+    pub enabled: bool,
+    /// Folder of the task database. By default Taskwarrior 3's, if it has
+    /// one (`$TASKDATA`, `~/.task`), so both share tasks; else lohtty's own.
+    pub data_dir: Option<PathBuf>,
+}
+
+impl Default for TasksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            data_dir: None,
         }
     }
 }
@@ -281,6 +302,21 @@ mod tests {
     #[test]
     fn empty_file_gives_defaults() {
         assert_eq!(Config::parse("", "x".into()).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn tasks_section() {
+        let cfg = Config::parse(
+            "[tasks]
+enabled = false
+data_dir = \"D:/tasks\"
+",
+            "x".into(),
+        )
+        .unwrap();
+        assert!(!cfg.tasks.enabled);
+        assert_eq!(cfg.tasks.data_dir, Some(PathBuf::from("D:/tasks")));
+        assert!(Config::default().tasks.enabled);
     }
 
     #[test]

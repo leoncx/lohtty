@@ -11,6 +11,14 @@ version and changelog section, and uses that section as the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Tasks, in Taskwarrior's format and without Taskwarrior installed (it
+  shares Taskwarrior 3's database when there is one): the started task or the
+  pane's project on the title bar, and quick add (Ctrl+Shift+A, macOS:
+  Cmd+Shift+A) with Taskwarrior's syntax. A pane's project comes from a
+  `.taskproject` file or its git repository. See [Tasks](README.md#tasks).
+
 ## [0.4.0] - 2026-11-19
 
 ### Added
